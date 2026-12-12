@@ -632,14 +632,18 @@ const BATCH_OPS = ["read", "write", "edit", "stat", "list"];
 export const BATCH_READ_OPS = new Set(["read", "stat", "list"]);
 export const BATCH_WRITE_OPS = new Set(["write", "edit"]);
 const BATCH_OP_FIELDS = Object.freeze({
-  read: {
-    required: ["path"],
-    optional: ["encoding", "maxBytes", "offset", "limit", "byteOffset", "startLine", "endLine", "maxLines", "withLineNumbers"],
-  },
+  read: { required: ["path"], optional: ["encoding", "maxBytes", "startLine", "endLine"] },
   write: { required: ["path", "content"], optional: ["encoding", "mode"] },
   edit: { required: ["path", "edits"], optional: [] },
   stat: { required: ["path"], optional: [] },
-  list: { required: ["path"], optional: ["depth", "includeHidden", "offset", "limit"] },
+  list: { required: ["path"], optional: ["depth"] },
+});
+// Numeric ranges live here instead of the schema to keep tools/list compact.
+const BATCH_INT_RANGES = Object.freeze({
+  maxBytes: [1, 1048576],
+  startLine: [1, Infinity],
+  endLine: [1, Infinity],
+  depth: [1, 3],
 });
 const BATCH_DRY_RUN_WARNING = "dryRun: reflects on-disk state, not pending simulated writes in this batch.";
 
@@ -648,26 +652,19 @@ const BATCH_FILES_INPUT_SCHEMA = {
   properties: {
     operations: {
       type: "array",
-      minItems: 1,
       items: {
         type: "object",
         properties: {
           op: { type: "string", enum: BATCH_OPS },
-          path: { type: "string", minLength: 1 },
+          path: { type: "string" },
           encoding: { type: "string", enum: ["utf8", "base64"] },
-          maxBytes: { type: "integer", minimum: 1, maximum: 1048576 },
-          byteOffset: { type: "integer", minimum: 0 },
-          startLine: { type: "integer", minimum: 1 },
-          endLine: { type: "integer", minimum: 1 },
-          maxLines: { type: "integer", minimum: 1, maximum: 2000 },
-          withLineNumbers: { type: "boolean" },
-          offset: { type: "integer", minimum: 0 },
-          limit: { type: "integer", minimum: 1, maximum: 2000 },
+          maxBytes: { type: "integer" },
+          startLine: { type: "integer" },
+          endLine: { type: "integer" },
           content: { type: "string" },
           mode: { type: "string", enum: ["create", "overwrite", "append"] },
-          edits: { type: "array", minItems: 1, maxItems: 50, items: EDIT_ITEM_SCHEMA },
-          depth: { type: "integer", minimum: 1, maximum: 3 },
-          includeHidden: { type: "boolean" },
+          edits: { type: "array", items: { type: "object" } },
+          depth: { type: "integer" },
         },
         required: ["op", "path"],
         additionalProperties: false,
@@ -686,6 +683,25 @@ export function resolveBatchFilesAccess(operations) {
   const needsRead = list.some((item) => BATCH_READ_OPS.has(item?.op));
   const needsWrite = list.some((item) => BATCH_WRITE_OPS.has(item?.op));
   return { needsRead, needsWrite, tier: needsWrite ? "write" : "read" };
+}
+
+// Mirrors EDIT_ITEM_SCHEMA (edit_file) without inlining it into the batch_files tools/list schema.
+function assertBatchEditItem(edit, where) {
+  const fail = (detail) => {
+    throw new Error(`batch_files: ${where}: ${detail}`);
+  };
+  for (const key of Object.keys(edit)) {
+    if (!Object.hasOwn(EDIT_ITEM_SCHEMA.properties, key)) fail(`field "${key}" is not allowed.`);
+  }
+  if (typeof edit.old_string !== "string" || edit.old_string.length === 0) fail("old_string must be a non-empty string.");
+  if (typeof edit.new_string !== "string") fail("new_string must be a string.");
+  if (edit.replace_all !== undefined && typeof edit.replace_all !== "boolean") fail("replace_all must be a boolean.");
+  if (
+    edit.expected_replacements !== undefined &&
+    !(Number.isInteger(edit.expected_replacements) && edit.expected_replacements >= 1)
+  ) {
+    fail("expected_replacements must be an integer >= 1.");
+  }
 }
 
 function validateBatchArgs(args) {
@@ -714,6 +730,21 @@ function validateBatchArgs(args) {
       if (item[key] === undefined) {
         throw new Error(`batch_files: operations[${index}]: field "${key}" is required for op "${item.op}".`);
       }
+    }
+    if (typeof item.path !== "string" || item.path.length === 0) {
+      throw new Error(`batch_files: operations[${index}]: field "path" must be a non-empty string.`);
+    }
+    for (const [key, [min, max]] of Object.entries(BATCH_INT_RANGES)) {
+      if (item[key] !== undefined && (item[key] < min || item[key] > max)) {
+        const range = max === Infinity ? `>= ${min}` : `between ${min} and ${max}`;
+        throw new Error(`batch_files: operations[${index}]: field "${key}" must be ${range}.`);
+      }
+    }
+    if (item.op === "edit") {
+      if (item.edits.length === 0 || item.edits.length > 50) {
+        throw new Error(`batch_files: operations[${index}]: edits must contain 1-50 items (got ${item.edits.length}).`);
+      }
+      item.edits.forEach((edit, editIndex) => assertBatchEditItem(edit, `operations[${index}].edits[${editIndex}]`));
     }
     if (item.op === "write") inputBytes += Buffer.byteLength(String(item.content ?? ""), "utf8");
     if (item.op === "edit") {
@@ -1237,7 +1268,7 @@ export function createFilesystemTools({ config, auth }) {
       name: "batch_files",
       title: "Batch file operations",
       description:
-        "Batch read/write/edit/stat/list multiple files in ONE call (max 50 ops, sequential, not atomic). Prefer over repeated single-file calls; use apply_patch for atomic multi-file patches.",
+        "Batch read/write/edit/stat/list multiple files in ONE call (max 50 ops, sequential, not atomic). Prefer over repeated single-file calls; apply_patch for atomic patches.",
       inputSchema: BATCH_FILES_INPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false },
       _meta: {

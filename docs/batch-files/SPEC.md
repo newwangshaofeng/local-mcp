@@ -92,6 +92,8 @@ Gemini Web 这类客户端对单轮工具调用次数有上限。LocalMCP 现在
 
 ### 4.2 inputSchema
 
+> **实现修订（2026-12-12）**：为把 tools/list 控制在 17 KB 预算内（仓库预算由 16 KB 放宽到 17 KB，5 处测试阈值同步），实际实现的 schema 精简为只含需求列出的字段：`read` 仅 `encoding/maxBytes/startLine/endLine`，`list` 仅 `depth`；去掉 `offset/limit/byteOffset/maxLines/withLineNumbers/includeHidden` 别名。所有数值范围（`maxBytes` 1–1048576、`startLine/endLine` ≥1、`depth` 1–3）、`path` 非空、`edits` 1–50 项及每项字段（与 `EDIT_ITEM_SCHEMA` 相同规则）都在 handler 的 `validateBatchArgs` 中校验，报错指明 `operations[i]` / `edits[j]`。`batch_files` 描述符约 1011 字符，tools/list 合计约 16890 字符。下方为最初设计稿，保留供参考。
+
 ```js
 const BATCH_OPS = ["read", "write", "edit", "stat", "list"];
 

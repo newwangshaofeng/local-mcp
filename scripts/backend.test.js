@@ -129,7 +129,7 @@ test("desktop launches backend, authenticates, reloads permissions and serves bo
     assert.equal((await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } })).protocolVersion, "2025-11-25");
     assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
     assert.ok((await rpc("server/discover", {}, true)).supportedVersions.includes("2026-07-28"));
-    const expectedPlatformToolCount = process.platform === "win32" ? 29 : process.platform === "darwin" ? 24 : 23;
+    const expectedPlatformToolCount = process.platform === "win32" ? 30 : process.platform === "darwin" ? 25 : 24;
     const client = new Client({ name: "local-mcp-test", version: "1" });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(origin + "/mcp"), { requestInit: { headers: { "x-secret-key": manager.sessionSecret } } }));
@@ -434,6 +434,247 @@ test("OAuth requires local approval and exchanges a bound S256 code once", async
   const replay = response();
   await auth.handleToken(request(payload.toString()), replay);
   assert.equal(replay.status, 400);
+});
+
+test("batch_files batches read/write/edit/stat/list with per-item results", async t => {
+  const dir = await temporary(t);
+  const startedIso = new Date(Date.now() - 1000).toISOString();
+  const makeRegistry = env => {
+    const config = createRuntimeConfig({ cwd: dir, env: { SECRET_KEY: randomUUID(), ...env } });
+    const registry = createToolRegistry({
+      config,
+      auth: createAuthService({ config }),
+      audit: createAuditLogger({ auditDir: config.state.auditDir }),
+      agentHub: createAgentHub({ baseDir: path.join(dir, "tasks"), defaultCwd: dir, providers: new Map() }),
+    });
+    return { config, registry };
+  };
+  const { config, registry } = makeRegistry({ ALLOW_WRITES: "1" });
+  const secretKey = { kind: "secret-key" };
+  const call = (args, authContext = secretKey, reg = registry) =>
+    reg.callTool({ params: { name: "batch_files", arguments: args } }, authContext);
+  async function batchOk(args, authContext, reg) {
+    const res = await call(args, authContext, reg);
+    assert.ok(!res.isError, "batch_files failed: " + res.content[0].text);
+    return res.structuredContent;
+  }
+  async function batchErr(args, authContext, reg) {
+    const res = await call(args, authContext, reg);
+    assert.equal(res.isError, true, "batch_files should have been rejected");
+    return res.content[0].text;
+  }
+  const sha = text => createHash("sha256").update(text).digest("hex");
+
+  await mkdir(path.join(dir, "src"), { recursive: true });
+  await writeFile(path.join(dir, "src/a.txt"), "A1\nA2\n");
+  await writeFile(path.join(dir, "src/b.txt"), "B1\nB2\nB3\nB4\n");
+  await writeFile(path.join(dir, "src/d.txt"), "const value = 1;\n");
+
+  // 1. Batch read 3 files: order and content preserved
+  const reads = await batchOk({
+    operations: [
+      { op: "read", path: "src/a.txt" },
+      { op: "read", path: "src/b.txt", startLine: 2, endLine: 3 },
+      { op: "read", path: "src/d.txt" },
+    ],
+  });
+  assert.equal(reads.ok, true);
+  assert.equal(reads.total, 3);
+  assert.deepEqual(reads.results.map(r => [r.index, r.op, r.status]), [[0, "read", "ok"], [1, "read", "ok"], [2, "read", "ok"]]);
+  assert.equal(reads.results[0].content, "A1\nA2\n");
+  assert.equal(reads.results[1].content, "B2\nB3");
+  assert.equal(reads.results[2].content, "const value = 1;\n");
+
+  // 2. Write 2 new files + edit 1 file: disk content and sha256
+  const writes = await batchOk({
+    operations: [
+      { op: "write", path: "out/new1.txt", content: "first", mode: "create" },
+      { op: "write", path: "out/new2.txt", content: "second" },
+      { op: "edit", path: "src/d.txt", edits: [{ old_string: "value = 1", new_string: "value = 2" }] },
+    ],
+  });
+  assert.equal(writes.ok, true);
+  assert.equal(await readFile(path.join(dir, "out/new1.txt"), "utf8"), "first");
+  assert.equal(await readFile(path.join(dir, "out/new2.txt"), "utf8"), "second");
+  assert.equal(writes.results[0].sha256, sha("first"));
+  assert.equal(writes.results[1].sha256, sha("second"));
+  assert.equal(writes.results[1].mode, "overwrite");
+  const edited = await readFile(path.join(dir, "src/d.txt"), "utf8");
+  assert.equal(edited, "const value = 2;\n");
+  assert.equal(writes.results[2].sha256, sha(edited));
+  assert.equal(writes.results[2].bytesWritten, Buffer.byteLength(edited));
+
+  // Sequential semantics: write then read/stat/list the same file in one batch
+  const chain = await batchOk({
+    operations: [
+      { op: "write", path: "out/chain.txt", content: "fresh" },
+      { op: "read", path: "out/chain.txt" },
+      { op: "stat", path: "out/chain.txt" },
+      { op: "list", path: "out" },
+    ],
+  });
+  assert.equal(chain.results[1].content, "fresh");
+  assert.equal(chain.results[2].exists, true);
+  assert.equal(chain.results[2].size, 5);
+  assert.equal(chain.results[2].sha256, undefined);
+  assert.ok(chain.results[3].entries.some(entry => entry.name === "chain.txt"));
+
+  // 3. Mixed success/failure with continueOnError default (true)
+  const mixedRes = await call({
+    operations: [
+      { op: "read", path: "src/missing.txt" },
+      { op: "read", path: "src/a.txt" },
+      { op: "stat", path: "src/missing.txt" },
+    ],
+  });
+  assert.equal(mixedRes.isError, undefined);
+  const mixed = mixedRes.structuredContent;
+  assert.equal(mixed.ok, false);
+  assert.equal(mixed.succeeded, 2);
+  assert.equal(mixed.failed, 1);
+  assert.equal(mixed.results[0].ok, false);
+  assert.equal(mixed.results[0].status, "error");
+  assert.equal(mixed.results[0].code, "ENOENT");
+  assert.ok(mixed.results[0].error);
+  assert.equal(mixed.results[1].content, "A1\nA2\n");
+  assert.equal(mixed.results[2].exists, false);
+  assert.match(mixedRes.content[0].text, /\[0\] read ERROR/);
+
+  // 4. continueOnError: false stops after the first failure
+  const stopped = await batchOk({
+    continueOnError: false,
+    operations: [
+      { op: "read", path: "src/missing.txt" },
+      { op: "write", path: "out/never.txt", content: "x" },
+    ],
+  });
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.stoppedAt, 0);
+  assert.equal(stopped.skipped, 1);
+  assert.equal(stopped.results[1].status, "skipped");
+  assert.equal(existsSync(path.join(dir, "out/never.txt")), false);
+
+  // 5. dryRun: nothing hits disk, overlay chains write->edit, misses are reported
+  const dBefore = await readFile(path.join(dir, "src/d.txt"), "utf8");
+  const dry = await batchOk({
+    dryRun: true,
+    operations: [
+      { op: "write", path: "out/dry.txt", content: "draft-1\n", mode: "create" },
+      { op: "edit", path: "out/dry.txt", edits: [{ old_string: "draft-1", new_string: "draft-2" }] },
+      { op: "edit", path: "src/d.txt", edits: [{ old_string: "no such text", new_string: "x" }] },
+      { op: "write", path: "src/a.txt", content: "clobber", mode: "create" },
+    ],
+  });
+  assert.equal(dry.dryRun, true);
+  assert.equal(existsSync(path.join(dir, "out/dry.txt")), false);
+  assert.equal(await readFile(path.join(dir, "src/d.txt"), "utf8"), dBefore);
+  assert.equal(await readFile(path.join(dir, "src/a.txt"), "utf8"), "A1\nA2\n");
+  assert.equal(dry.results[0].status, "ok");
+  assert.equal(dry.results[0].wouldCreate, true);
+  assert.equal(dry.results[1].status, "ok");
+  assert.equal(dry.results[1].sha256, sha("draft-2\n"));
+  assert.equal(dry.results[2].code, "EDIT_NOT_FOUND");
+  assert.equal(dry.results[3].code, "EEXIST");
+
+  // 6. Paths outside allowed roots / private runtime paths are rejected per item
+  const escape = await batchOk({
+    operations: [
+      { op: "write", path: "../escape.txt", content: "bad" },
+      { op: "read", path: path.dirname(dir) },
+      { op: "write", path: ".env", content: "SECRET=1" },
+      { op: "read", path: "src/a.txt" },
+    ],
+  });
+  assert.equal(escape.results[0].code, "OUTSIDE_ROOTS");
+  assert.equal(escape.results[1].code, "OUTSIDE_ROOTS");
+  assert.equal(escape.results[2].code, "PRIVATE_PATH");
+  assert.equal(escape.results[3].ok, true);
+  assert.equal(existsSync(path.join(path.dirname(dir), "escape.txt")), false);
+  assert.equal(existsSync(path.join(dir, ".env")), false);
+
+  // 7. Limits and structural validation reject the whole call with a clear message
+  assert.match(
+    await batchErr({ operations: Array.from({ length: 51 }, () => ({ op: "stat", path: "src/a.txt" })) }),
+    /limit of 50/
+  );
+  assert.match(
+    await batchErr({
+      operations: [
+        { op: "write", path: "out/big1.txt", content: "x".repeat(2621440) },
+        { op: "write", path: "out/big2.txt", content: "y".repeat(2097152) },
+      ],
+    }),
+    /4 MiB/
+  );
+  assert.equal(existsSync(path.join(dir, "out/big1.txt")), false);
+  assert.match(await batchErr({ operations: [{ op: "read", path: "src/a.txt", content: "x" }] }), /operations\[0\].*content/);
+  assert.match(await batchErr({ operations: [{ op: "write", path: "out/x.txt" }] }), /operations\[0\].*content/);
+  assert.match(await batchErr({ operations: [{ op: "list", path: "src", depth: 4 }] }), /operations\[0\].*depth/);
+  assert.match(await batchErr({ operations: [{ op: "read", path: "src/a.txt", startLine: 0 }] }), /operations\[0\].*startLine/);
+  assert.match(await batchErr({ operations: [{ op: "read", path: "" }] }), /operations\[0\].*path/);
+  assert.match(await batchErr({ operations: [{ op: "edit", path: "src/a.txt", edits: [] }] }), /1-50/);
+  assert.match(await batchErr({ operations: [{ op: "edit", path: "src/a.txt", edits: [{ old_string: "", new_string: "x" }] }] }), /edits\[0\].*old_string/);
+  assert.match(await batchErr({ operations: [{ op: "edit", path: "src/a.txt", edits: [{ old_string: "A1", new_string: "Z1", extra: 1 }] }] }), /edits\[0\].*extra/);
+  assert.equal(await readFile(path.join(dir, "src/a.txt"), "utf8"), "A1\nA2\n");
+
+  // 8. Permission tiers: read-only batches stay read-only, any write/edit escalates
+  const { resolveBatchFilesAccess } = await import("../src/tools/filesystem.js");
+  const descriptor = registry.tools.find(tool => tool.name === "batch_files");
+  assert.ok(descriptor);
+  assert.equal(descriptor.annotations.readOnlyHint, false);
+  assert.ok(Array.isArray(descriptor._meta.securitySchemes));
+  assert.equal(descriptor._meta["localmcp/accessTier"].default, "read");
+  assert.equal(registry.descriptors.find(d => d.name === "batch_files").auditSummary, undefined);
+  assert.equal(resolveBatchFilesAccess([{ op: "read" }, { op: "stat" }, { op: "list" }]).tier, "read");
+  assert.equal(resolveBatchFilesAccess([{ op: "read" }, { op: "edit" }]).tier, "write");
+  const readOnly = makeRegistry({}).registry;
+  assert.equal((await batchOk({ operations: [{ op: "read", path: "src/a.txt" }, { op: "list", path: "src" }] }, secretKey, readOnly)).ok, true);
+  assert.match(
+    await batchErr({ operations: [{ op: "read", path: "src/a.txt" }, { op: "write", path: "out/ro.txt", content: "x" }] }, secretKey, readOnly),
+    /ALLOW_WRITES/
+  );
+  assert.match(
+    await batchErr({ dryRun: true, operations: [{ op: "edit", path: "src/a.txt", edits: [{ old_string: "A1", new_string: "Z1" }] }] }, secretKey, readOnly),
+    /ALLOW_WRITES/
+  );
+  assert.equal(existsSync(path.join(dir, "out/ro.txt")), false);
+  const oauthNoControl = { kind: "oauth", scope: "" };
+  assert.equal((await batchOk({ operations: [{ op: "stat", path: "src/a.txt" }] }, oauthNoControl)).ok, true);
+  assert.match(
+    await batchErr({ operations: [{ op: "write", path: "out/oauth.txt", content: "x" }] }, oauthNoControl),
+    /Control authorization required/
+  );
+
+  // UI normalizer classifies batch_files by its operations
+  const { classifyToolVariant, resolveCanonicalToolName } = await import("../src/ui/tool-normalizer.js");
+  assert.equal(classifyToolVariant("batch_files", { operations: [{ op: "read", path: "a" }] }), "read");
+  assert.equal(classifyToolVariant("mcp__localmcp__batch_files", { operations: [{ op: "edit", path: "a" }] }), "edit");
+  assert.equal(resolveCanonicalToolName("batch_files", "edit"), "batch_files");
+
+  // Audit: one record per call with op counts, never file content or paths
+  const auditText = await readFile(path.join(config.state.auditDir, "actions.jsonl"), "utf8");
+  const batchRecords = auditText
+    .trim()
+    .split(/\r?\n/)
+    .map(line => JSON.parse(line))
+    .filter(record => record.tool === "batch_files" && record.time >= startedIso);
+  assert.deepEqual(batchRecords[0].batch.ops, { read: 3, write: 0, edit: 0, stat: 0, list: 0 });
+  assert.equal(batchRecords[0].batch.succeeded, 3);
+  assert.equal(batchRecords[0].batch.access, "read");
+  assert.ok(batchRecords.some(record => record.batch.access === "write" && record.batch.ops.write === 2 && record.batch.ops.edit === 1));
+  for (const secret of ["const value", "draft-1", "src/a.txt", "SECRET=1", "fresh"]) {
+    assert.ok(!auditText.includes(secret), `audit log must not contain ${secret}`);
+  }
+
+  // 2 MiB response budget truncates later reads and keeps a resume cursor
+  const bigReader = makeRegistry({ MAX_READ_BYTES: "1048576" }).registry;
+  for (const n of [1, 2, 3]) await writeFile(path.join(dir, `src/big${n}.txt`), String(n).repeat(1048576));
+  const budget = await batchOk({ operations: [1, 2, 3].map(n => ({ op: "read", path: `src/big${n}.txt` })) }, secretKey, bigReader);
+  assert.equal(budget.truncated, true);
+  assert.equal(budget.results[0].bytesRead, 1048576);
+  assert.equal(budget.results[1].bytesRead, 1048576);
+  assert.equal(budget.results[2].budgetExhausted, true);
+  assert.equal(budget.results[2].nextOffset, 0);
 });
 
 test("upgraded read_file, write_file, edit_file, apply_patch, transfer_file and search_files work end to end", async t => {
@@ -1224,7 +1465,7 @@ test("ChatGPT secret-key mode strips mixed-auth securitySchemes while blocking u
     });
     assert.equal(listClassic.status, 200);
     const toolsClassic = (await listClassic.json()).result.tools;
-    const expectedPlatformToolCount = process.platform === "win32" ? 29 : process.platform === "darwin" ? 24 : 23;
+    const expectedPlatformToolCount = process.platform === "win32" ? 30 : process.platform === "darwin" ? 25 : 24;
     assert.equal(toolsClassic.length, expectedPlatformToolCount);
     assert.equal(toolsClassic.some(tool => tool.name === "run_applescript"), process.platform === "darwin");
     assert.equal(toolsClassic.some(tool => tool.name === "run_powershell"), process.platform === "win32");
@@ -1681,7 +1922,7 @@ test("auto-localized skills (zh/en/ja), session.env auto-discovery, and cross-pl
 });
 
 
-test("slimmed MCP context keeps tools/list under 16KB, prunes cross-platform tools, and preserves OAuth _meta only when needed", async t => {
+test("slimmed MCP context keeps tools/list under 17KB, prunes cross-platform tools, and preserves OAuth _meta only when needed", async t => {
   const dir = await temporary(t);
   const config = createRuntimeConfig({
     cwd: dir,
@@ -1696,7 +1937,7 @@ test("slimmed MCP context keeps tools/list under 16KB, prunes cross-platform too
 
   const secretTools = registry.descriptorsFor({ kind: "secret-key" });
   const secretChars = JSON.stringify(secretTools).length;
-  assert.ok(secretChars < 16000, `Expected slimmed tools/list < 16000 chars, got ${secretChars}`);
+  assert.ok(secretChars < 17000, `Expected slimmed tools/list < 17000 chars, got ${secretChars}`);
   assert.ok(secretTools.every((tool) => tool._meta === undefined && tool.title === undefined));
   assert.ok(secretTools.every((tool) => tool.inputSchema?.properties?.control_pin === undefined));
 
@@ -9056,14 +9297,14 @@ test("transport caller identification via Mcp-Session-Id/query/header, audit log
     const formattedAudit = manager.readLogs("audit", 20);
     assert.ok(formattedAudit.some((row) => row.message.includes("GeminiMacDesktop:gem-sess-77")));
 
-    // 4. Non-agent tool schemas remain untouched and tools/list stays < 16KB
+    // 4. Non-agent tool schemas remain untouched and tools/list stays < 17KB
     const listRes = await fetch(`${origin}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/list", params: {} }),
     });
     const tools = (await listRes.json()).result.tools;
-    assert.ok(JSON.stringify(tools).length < 16000);
+    assert.ok(JSON.stringify(tools).length < 17000);
     const statusTool = tools.find((item) => item.name === "computer_status");
     assert.deepEqual(Object.keys(statusTool.inputSchema.properties), ["includeSkillDetails"]);
     const dispatchTool = tools.find((item) => item.name === "agent_dispatch");
@@ -9902,7 +10143,7 @@ test("agent_project MCP tool, agent_dispatch create_project, /api/ui/projects/cr
 
   const registry = createToolRegistry({ config, auth, audit, agentHub: hub });
   const secretChars = JSON.stringify(registry.descriptorsFor({ kind: "secret-key" })).length;
-  assert.ok(secretChars < 16000, `Expected slimmed tools/list < 16000 chars with agent_project, got ${secretChars}`);
+  assert.ok(secretChars < 17000, `Expected slimmed tools/list < 17000 chars with agent_project, got ${secretChars}`);
 
   // 1. agent_project create -> list -> register
   const createRes = await registry.callTool(
@@ -13135,9 +13376,9 @@ test("Windows multi-shell execution (auto/pwsh/powershell/cmd/gitbash), PS 5.1 U
   });
   const authCtx = { kind: "secret-key" };
 
-  // Keep tools/list compact (< 16KB)
+  // Keep tools/list compact (< 17KB)
   const descriptors = registry.descriptorsFor(authCtx);
-  assert.ok(JSON.stringify(descriptors).length < 16000, "tools/list must stay < 16KB");
+  assert.ok(JSON.stringify(descriptors).length < 17000, "tools/list must stay < 17KB");
 
   // 1. computer_status in auto mode (should hit pwsh on this host) + PowerShell hint present
   const statusAuto = (

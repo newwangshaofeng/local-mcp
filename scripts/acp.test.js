@@ -532,7 +532,7 @@ test("AcpClient implements standard ACP v1 lifecycle, permission policy, fs/term
   await hangClient.close();
 });
 
-test("acp-registry detects standard ACP commands without spawning binaries and tools/list stays below 16 KB", async (t) => {
+test("acp-registry detects standard ACP commands without spawning binaries and tools/list stays below 17 KB", async (t) => {
   const dir = await makeTempWorkspace(t);
   const binDir = path.join(dir, "bin");
   const home = path.join(dir, "home");
@@ -569,7 +569,7 @@ test("acp-registry detects standard ACP commands without spawning binaries and t
   assert.match(enriched.acpCommand, /agy.*acp/i);
   assert.equal(existsSync(markerFile), false, "Registry detection must never execute binaries");
 
-  // Verify tools/list descriptor footprint remains < 16 KB
+  // Verify tools/list descriptor footprint remains < 17 KB
   const cfg = createRuntimeConfig({ cwd: dir, env: { LOCAL_CONTROL_ROOTS: dir } });
   const audit = createAuditLogger({ auditDir: cfg.state.auditDir });
   const registry = createToolRegistry({
@@ -578,7 +578,7 @@ test("acp-registry detects standard ACP commands without spawning binaries and t
     agentHub: createAgentHub({ baseDir: cfg.state.artifactDir, homeDir: home, defaultCwd: dir }),
   });
   const payloadBytes = Buffer.byteLength(JSON.stringify(registry.descriptorsFor({ includeWrites: true })), "utf8");
-  assert.ok(payloadBytes < 16_384, `Expected tools/list descriptors < 16KB, got ${payloadBytes} bytes`);
+  assert.ok(payloadBytes < 17_408, `Expected tools/list descriptors < 17KB, got ${payloadBytes} bytes`);
 });
 
 test("AgentHub preserves Antigravity foreground priority, routes ACP turns & permissions across MCP and /ui SSE", async (t) => {

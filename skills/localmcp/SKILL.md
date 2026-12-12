@@ -18,7 +18,7 @@ description: "LocalMCP（本地智控）开源本地桥接与多引擎 Agent 协
 - **双运行模式（纯本地 & 公网发布）**：
   - **纯本地模式（默认）**：`--tunnel local`，仅绑定本机回环地址，零公网暴露、零登录，专供本机 Agent 自动发现与工具调用。
   - **公网发布模式**：`--tunnel auto`（智能选择 Cloudflare Quick / Named Tunnel、tunnl.gg、localhost.run 或自建 FRP），一键生成加密公网 HTTPS MCP 入口与远程 `/ui` 工作台二维码。
-- **完整本地开发工具箱**：支持分页的 `list_directory`、`read_file`（UTF-8 安全行/字节切片）、`write_file` / `edit_file` / `apply_patch`、`run_command` / `run_shell`、`code_diagnostics`（`tsc` / ESLint / Ruff），以及后台无焦点桌面操控（`desktop_inspect` / `desktop_act`）。
+- **完整本地开发工具箱**：支持分页的 `list_directory`、`read_file`（UTF-8 安全行/字节切片）、`write_file` / `edit_file` / `apply_patch`、`batch_files`（一次调用批量读写多个文件）、`run_command` / `run_shell`、`code_diagnostics`（`tsc` / ESLint / Ruff），以及后台无焦点桌面操控（`desktop_inspect` / `desktop_act`）。
 
 ## 标准工作流
 

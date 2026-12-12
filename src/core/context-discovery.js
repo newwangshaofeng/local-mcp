@@ -500,10 +500,10 @@ export function buildDefaultHints(platform = process.platform, localePref = "aut
   const locale = resolveRuntimeLocale(localePref);
   const editHint =
     locale === "en"
-      ? "Prefer edit_file or apply_patch over full-file write_file overwrites; use search_files for indexed filename lookup and read_file offset/limit for large files."
+      ? "Prefer edit_file or apply_patch over full-file write_file overwrites; use batch_files to read/write several files in one call; use search_files for indexed filename lookup and read_file offset/limit for large files."
       : locale === "ja"
-      ? "既存ファイルの変更には edit_file または apply_patch を優先し、search_files と read_file (offset/limit) を活用してください。"
-      : "改代码优先用 edit_file 或 apply_patch；找文件用 search_files 毫秒索引，读大文件用 read_file 分页。";
+      ? "既存ファイルの変更には edit_file または apply_patch を優先し、複数ファイルの読み書きは batch_files で一括実行、search_files と read_file (offset/limit) を活用してください。"
+      : "改代码优先用 edit_file 或 apply_patch；读写多个文件用 batch_files 一次完成；找文件用 search_files 毫秒索引，读大文件用 read_file 分页。";
 
   if (isWindowsPowerShellActive(platform, shellInfo)) {
     return [editHint, ...buildWindowsPowerShellRules(locale, shellInfo.shellVersion)];

@@ -93,7 +93,7 @@ function summarizeRuntimeCapabilities(runtimeSummary = null) {
   const zhParts = [
     "computer_status",
     `search_files（${searchHint.zh}）`,
-    enabled.writes ? "read_file/write_file/edit_file/apply_patch/transfer_file" : "list_directory/read_file",
+    enabled.writes ? "read_file/write_file/edit_file/apply_patch/batch_files/transfer_file" : "list_directory/read_file/batch_files",
     "code_diagnostics",
   ];
   if (enabled.shell) {
@@ -110,7 +110,7 @@ function summarizeRuntimeCapabilities(runtimeSummary = null) {
   const enParts = [
     "computer_status",
     `search_files (${searchHint.en})`,
-    enabled.writes ? "read_file/write_file/edit_file/apply_patch/transfer_file" : "list_directory/read_file",
+    enabled.writes ? "read_file/write_file/edit_file/apply_patch/batch_files/transfer_file" : "list_directory/read_file/batch_files",
     "code_diagnostics",
   ];
   if (enabled.shell) {
@@ -127,7 +127,7 @@ function summarizeRuntimeCapabilities(runtimeSummary = null) {
   const jaParts = [
     "computer_status",
     `search_files（${searchHint.ja}）`,
-    enabled.writes ? "read_file/write_file/edit_file/apply_patch/transfer_file" : "list_directory/read_file",
+    enabled.writes ? "read_file/write_file/edit_file/apply_patch/batch_files/transfer_file" : "list_directory/read_file/batch_files",
     "code_diagnostics",
   ];
   if (enabled.shell) {

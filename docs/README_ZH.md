@@ -136,6 +136,7 @@
 | 文件与检索 | `write_file` | 创建或覆盖写入文件 |
 | 文件与检索 | `edit_file` | 按片段精准替换文本 |
 | 文件与检索 | `apply_patch` | 应用多文件补丁 |
+| 文件与检索 | `batch_files` | 一次调用批量读写、编辑、查看多个文件 |
 | 文件与检索 | `transfer_file` | 跨端传输文件 |
 | 文件与检索 | `search_files` | Windows Everything IPC / macOS Spotlight 毫秒检索 |
 | 终端与端口 | `computer_status` | 查看本机系统与运行状态 |

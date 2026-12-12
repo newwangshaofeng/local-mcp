@@ -78,6 +78,14 @@ function isDirectoryToolShort(c) {
   );
 }
 
+function batchOperationsOf(obj) {
+  return Array.isArray(obj?.operations) ? obj.operations.filter((item) => item && typeof item === "object") : [];
+}
+
+function isBatchWriteOperations(ops) {
+  return ops.some((item) => item.op === "write" || item.op === "edit");
+}
+
 function isImagePath(rawPath) {
   const clean = String(rawPath || "").trim().split(/[?#]/)[0];
   return IMAGE_EXT_RE.test(clean);
@@ -136,6 +144,11 @@ export function classifyToolVariant(rawName, rawArgs = null) {
     c === "screenshot"
   ) {
     return "image";
+  }
+
+  if (c === "batchfiles") {
+    const ops = rawArgs ? batchOperationsOf(parseArgsSafe(rawArgs).obj) : [];
+    return isBatchWriteOperations(ops) ? "edit" : "read";
   }
 
   if (
@@ -346,12 +359,14 @@ export function resolveCanonicalToolName(shortName, variant = "others") {
     return c === "takescreenshot" || c === "screenshot" ? "take_screenshot" : "view_image";
   }
   if (variant === "read") {
+    if (c === "batchfiles") return "batch_files";
     if (isDirectoryToolShort(c)) return "list_directory";
     if (c === "viewfileoutline" || c === "quickoutline" || c === "fastquickoutline") return "view_outline";
     if (c === "viewcodeitem") return "view_code_item";
     return "read_file";
   }
   if (variant === "edit") {
+    if (c === "batchfiles") return "batch_files";
     if (c === "applypatch" || c === "filechange") return "apply_patch";
     if (c === "deletefile") return "delete_file";
     if (c === "movefile") return "move_file";
@@ -1539,6 +1554,12 @@ export function normalizeToolStep(raw, cwd = "", { sanitize = defaultSanitize } 
     } else if (p) {
       target = formatCompactPath(p, cwd);
       stats.compactPath = target;
+    } else if (batchOperationsOf(obj).length > 0) {
+      const ops = batchOperationsOf(obj);
+      const names = ops.map((item) => getBaseName(item.path) || formatCompactPath(item.path || "", cwd)).filter(Boolean);
+      target = names.slice(0, 2).join(", ");
+      if (names.length > 2) suffix = `+${names.length - 2}`;
+      stats.batchOps = ops.reduce((acc, item) => ({ ...acc, [item.op]: (acc[item.op] || 0) + 1 }), {});
     } else if (Array.isArray(obj?.paths) && obj.paths.length > 0) {
       target = obj.paths.map((item) => getBaseName(item) || formatCompactPath(item, cwd)).slice(0, 2).join(", ");
       if (obj.paths.length > 2) suffix = `+${obj.paths.length - 2}`;
@@ -1548,7 +1569,15 @@ export function normalizeToolStep(raw, cwd = "", { sanitize = defaultSanitize } 
     summary = target;
   } else if (variant === "edit") {
     const patchStr = obj?.patch || (!obj && rawText.includes("*** Begin Patch") ? rawText : "");
-    if (patchStr) {
+    const batchOps = patchStr ? [] : batchOperationsOf(obj);
+    if (batchOps.length > 0) {
+      const names = batchOps.map((item) => getBaseName(item.path) || formatCompactPath(item.path || "", cwd)).filter(Boolean);
+      target = names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
+      summary = target;
+      const firstWrite = batchOps.find((item) => item.op === "write" || item.op === "edit");
+      if (firstWrite?.path) openFilePath = resolveOpenFilePath(firstWrite.path, cwd);
+      stats.batchOps = batchOps.reduce((acc, item) => ({ ...acc, [item.op]: (acc[item.op] || 0) + 1 }), {});
+    } else if (patchStr) {
       const pm = extractPatchMeta(patchStr, cwd);
       const baseNames = pm.files.map((f) => getBaseName(f) || f);
       target = baseNames.slice(0, 2).join(", ") + (baseNames.length > 2 ? ` +${baseNames.length - 2}` : "");

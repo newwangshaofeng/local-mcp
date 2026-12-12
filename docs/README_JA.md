@@ -137,6 +137,7 @@ OS に応じて必要なツールのみを自動公開し、`GUIDE.md` ルール
 | ファイル・検索 | `write_file` | ファイルの新規作成・上書き |
 | ファイル・検索 | `edit_file` | 指定箇所の部分置換 |
 | ファイル・検索 | `apply_patch` | 複数ファイルへのパッチ適用 |
+| ファイル・検索 | `batch_files` | 複数ファイルの読み書き・編集を 1 回で一括実行 |
 | ファイル・検索 | `transfer_file` | 端末間のファイル転送 |
 | ファイル・検索 | `search_files` | Windows Everything IPC / macOS Spotlight による高速検索 |
 | シェル・中継 | `computer_status` | 端末状態と稼働情報の取得 |

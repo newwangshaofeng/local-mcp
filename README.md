@@ -137,6 +137,7 @@ Auto-pruned per OS on connect, with `GUIDE.md` rules and localized local skills 
 | Files & Search | `write_file` | Create or overwrite files |
 | Files & Search | `edit_file` | Replace targeted text snippets |
 | Files & Search | `apply_patch` | Apply multi-file patches |
+| Files & Search | `batch_files` | Batch read/write/edit/stat/list multiple files in one call |
 | Files & Search | `transfer_file` | Transfer files across endpoints |
 | Files & Search | `search_files` | Millisecond search via Windows Everything IPC / macOS Spotlight |
 | Shell & Tunnel | `computer_status` | Inspect host OS and runtime state |
