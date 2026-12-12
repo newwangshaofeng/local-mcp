@@ -1,0 +1,93 @@
+name: Build Windows
+
+# 自动编译 Windows 版（MSI + 便携 ZIP，内含 LocalMCP.exe）：
+# push 到 main 时自动构建并上传 Actions artifact，也可手动触发。
+# 正式发版仍走 release.yml（推送 v* 标签）。
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARED_VERSION: "2026.11.2"
+  RELEASE_FORCE_PINNED_BINS: "1"
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (MSI & Portable)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build UI, check syntax, and run unit tests
+        run: |
+          npm run desktop:ui
+          npm run check
+          npm test
+
+      - name: Build Windows MSI and Portable ZIP
+        run: npm run desktop:release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify artifacts and collect output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setupPath = Join-Path "dist-release" "LocalMCP-$ver-win-x64.msi"
+          $zipPath = Join-Path "dist-release" "LocalMCP-$ver-win-x64-portable.zip"
+          foreach ($p in @($setupPath, $zipPath)) {
+            if (-not (Test-Path $p)) { throw "Missing expected artifact: $p" }
+            $size = (Get-Item $p).Length
+            if ($size -lt 40MB) { throw "Artifact too small ($size bytes): $p" }
+            Write-Host "OK: $p ($([math]::Round($size / 1MB, 2)) MB)"
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+            if (-not ($entries | Where-Object { $_.EndsWith("/LocalMCP.exe") -or $_ -eq "LocalMCP.exe" })) {
+              throw "Portable ZIP missing LocalMCP.exe"
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          Copy-Item $setupPath -Destination "release-out/"
+          Copy-Item $zipPath -Destination "release-out/"
+          $hashes = Get-FileHash "release-out/*" -Algorithm SHA256
+          $hashes | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content "release-out/SHA256SUMS-win.txt" -Encoding UTF8
+          Get-Content "release-out/SHA256SUMS-win.txt"
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalMCP-windows-${{ github.sha }}
+          path: release-out/*
+          retention-days: 14
+          if-no-files-found: error
