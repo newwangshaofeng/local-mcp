@@ -9893,7 +9893,7 @@ test("mesh.mjs projects/--project/--new-session CLI and AgentHub/UI router proje
   assert.equal(created.task.sessionId, "new-proj-sid");
 });
 
-test("createOrRegisterAgentProject registers zero-session projects idempotently across all 10 engines and guards drive roots", async (t) => {
+test("createOrRegisterAgentProject registers zero-session projects idempotently across all 11 engines and guards drive roots", async (t) => {
   const { createOrRegisterAgentProject, discoverAgentProjects, resolveDefaultCreateParent } = await import("../src/agents/projects.js");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 
@@ -9931,6 +9931,11 @@ test("createOrRegisterAgentProject registers zero-session projects idempotently 
 
   // Claude .claude.json
   await writeFile(path.join(home, ".claude.json"), JSON.stringify({ projects: {} }), "utf8");
+
+  // Factory Droid ~/.factory/settings.json (trustedFolders object form)
+  await mkdir(path.join(home, ".factory"), { recursive: true });
+  const droidSettingsPath = path.join(home, ".factory", "settings.json");
+  await writeFile(droidSettingsPath, JSON.stringify({ trustedFolders: {} }), "utf8");
 
   // DSH storages/workspace.json (version 2)
   await mkdir(path.join(home, ".dsh", "storages"), { recursive: true });
@@ -10012,6 +10017,7 @@ test("createOrRegisterAgentProject registers zero-session projects idempotently 
     "antigravity",
     "codex",
     "claude",
+    "droid",
     "dsh",
     "workbuddy",
     "gemini",
@@ -10033,7 +10039,7 @@ test("createOrRegisterAgentProject registers zero-session projects idempotently 
   const projEntry = discovered.find((p) => p.name === "alpha-zero-proj");
   assert.ok(projEntry);
   assert.equal(projEntry.sessionCount, 0);
-  for (const expectedEng of ["antigravity", "codex", "claude", "dsh", "workbuddy", "gemini", "cursor", "windsurf", "zcode", "opencode"]) {
+  for (const expectedEng of ["antigravity", "codex", "claude", "droid", "dsh", "workbuddy", "gemini", "cursor", "windsurf", "zcode", "opencode"]) {
     assert.ok(projEntry.engines.includes(expectedEng), `discoverAgentProjects missing ${expectedEng}`);
   }
 
@@ -10045,6 +10051,10 @@ test("createOrRegisterAgentProject registers zero-session projects idempotently 
   const codexToml = await readFile(path.join(home, ".codex", "config.toml"), "utf8");
   assert.match(codexToml, /\[projects\."/);
   assert.match(codexToml, /trust_level = "trusted"/);
+
+  const droidSettings = JSON.parse(await readFile(droidSettingsPath, "utf8"));
+  assert.equal(Object.keys(droidSettings.trustedFolders).length, 1);
+  assert.ok(droidSettings.trustedFolders[Object.keys(droidSettings.trustedFolders)[0]].trustedAt);
 
   const dshWs = JSON.parse(await readFile(path.join(home, ".dsh", "storages", "workspace.json"), "utf8"));
   assert.equal(dshWs.global.workspaceIds.length, 1);
@@ -10076,6 +10086,10 @@ test("createOrRegisterAgentProject registers zero-session projects idempotently 
   assert.equal(Object.keys(codexStateAfter["local-projects"]).length, 1);
   const codexTomlAfter = await readFile(path.join(home, ".codex", "config.toml"), "utf8");
   assert.equal((codexTomlAfter.match(/\[projects\./g) || []).length, 1);
+
+  const droidSettingsAfter = JSON.parse(await readFile(droidSettingsPath, "utf8"));
+  assert.equal(Object.keys(droidSettingsAfter.trustedFolders).length, 1);
+  assert.ok(reRegistered.registeredEngines.some((r) => r.engine === "droid" && r.alreadyPresent));
 
   const dshWsAfter = JSON.parse(await readFile(path.join(home, ".dsh", "storages", "workspace.json"), "utf8"));
   assert.equal(dshWsAfter.global.workspaceIds.length, 1);
