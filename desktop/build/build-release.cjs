@@ -2,6 +2,7 @@
 
 const { execFileSync, execSync } = require("node:child_process");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const path = require("node:path");
 const rceditMod = require("rcedit");
 const { buildWindowsIcon } = require("./build-ico.cjs");
@@ -445,18 +446,43 @@ async function buildBaseUnpacked(targetDir, { portable, icoPath }) {
   });
   fs.cpSync(path.join(ROOT_DIR, "src"), path.join(appResDir, "src"), { recursive: true });
 
-  console.log(`[release] Installing minimal production dependencies into ${appResDir}...`);
-  execSync("npm install --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund", {
-    cwd: appResDir,
-    stdio: "inherit",
-  });
-  const pruned = pruneNodeModules(path.join(appResDir, "node_modules"));
-  console.log(`[release] Pruned ${pruned.removedFiles} non-runtime files and ${pruned.removedDirs} dirs from node_modules.`);
+  // Cache pruned production node_modules keyed by dependency set, so repeat
+  // builds skip the npm install entirely (biggest local/CI time saver).
+  const depsKey = crypto
+    .createHash("sha256")
+    .update(JSON.stringify(prodPkg.dependencies))
+    .digest("hex")
+    .slice(0, 16);
+  const prodDepsCacheDir = path.join(ROOT_DIR, ".mcp-artifacts", "prod-deps", depsKey);
+  const cachedModules = path.join(prodDepsCacheDir, "node_modules");
+  if (fs.existsSync(path.join(cachedModules, ".cache-complete"))) {
+    console.log(`[release] Reusing cached production dependencies (${depsKey})...`);
+    fs.cpSync(cachedModules, path.join(appResDir, "node_modules"), { recursive: true });
+    fs.rmSync(path.join(appResDir, "node_modules", ".cache-complete"), { force: true });
+  } else {
+    console.log(`[release] Installing minimal production dependencies into ${appResDir}...`);
+    execSync("npm install --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund", {
+      cwd: appResDir,
+      stdio: "inherit",
+    });
+    const pruned = pruneNodeModules(path.join(appResDir, "node_modules"));
+    console.log(`[release] Pruned ${pruned.removedFiles} non-runtime files and ${pruned.removedDirs} dirs from node_modules.`);
+    fs.rmSync(prodDepsCacheDir, { recursive: true, force: true });
+    fs.mkdirSync(prodDepsCacheDir, { recursive: true });
+    fs.cpSync(path.join(appResDir, "node_modules"), cachedModules, { recursive: true });
+    fs.writeFileSync(path.join(cachedModules, ".cache-complete"), depsKey, "utf8");
+    console.log(`[release] Cached production dependencies (${depsKey}) for next build.`);
+  }
 
   const binDir = path.join(targetDir, "resources", "bin");
   fs.mkdirSync(binDir, { recursive: true });
 
-  const cfSrc = await ensureCloudflaredBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" });
+  // Download/verify bundled binaries in parallel (first build only; cached after).
+  const [cfSrc, cuaBins, everythingBin] = await Promise.all([
+    ensureCloudflaredBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" }),
+    ensureCuaDriverBinaries({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" }),
+    ensureEverythingBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" }),
+  ]);
   copyFileChecked(cfSrc, path.join(binDir, "cloudflared.exe"));
 
   const sshInfo = resolveWindowsOpenSsh();
@@ -472,12 +498,10 @@ async function buildBaseUnpacked(targetDir, { portable, icoPath }) {
     console.warn("[release] Warning: Windows System32 OpenSSH ssh.exe not found; runtime will fall back to PATH.");
   }
 
-  const cuaBins = await ensureCuaDriverBinaries({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" });
   for (const item of cuaBins) {
     copyFileChecked(item.full, path.join(binDir, item.name));
   }
 
-  const everythingBin = await ensureEverythingBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" });
   if (everythingBin) {
     copyFileChecked(everythingBin.exePath, path.join(binDir, "Everything.exe"));
     copyFileChecked(everythingBin.licensePath, path.join(binDir, "everything-LICENSE.txt"));
@@ -517,9 +541,12 @@ async function main() {
   }
   console.log(`[release] Creating UTF-8 portable zip: ${portableZip}`);
   let zippedWith7z = false;
+  const sevenZip = fs.existsSync("C:\\Program Files\\7-Zip\\7z.exe")
+    ? "C:\\Program Files\\7-Zip\\7z.exe"
+    : "7z";
   try {
     execFileSync(
-      "7z",
+      sevenZip,
       ["a", "-tzip", "-mmt=on", "-mx=5", "-mcu=on", portableZip, path.basename(portableDir)],
       { cwd: RELEASE_DIR, stdio: "inherit" }
     );

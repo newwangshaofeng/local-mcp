@@ -38,7 +38,29 @@ jobs:
           node-version: "24"
           cache: npm
 
+      # Cache node_modules (incl. Electron dist) keyed by lockfile; npm ci only on miss.
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: win-node-modules-${{ hashFiles('package-lock.json') }}
+
+      # Cache Electron/electron-builder tool downloads and bundled release
+      # binaries (cloudflared/frpc/cua-driver/Everything) + prod-deps cache.
+      - name: Cache build tools and release binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+            .mcp-artifacts
+          key: win-build-cache-${{ env.CLOUDFLARED_VERSION }}-${{ hashFiles('package-lock.json', 'desktop/build/release-bins.cjs') }}
+          restore-keys: |
+            win-build-cache-${{ env.CLOUDFLARED_VERSION }}-
+
       - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: npm ci
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
