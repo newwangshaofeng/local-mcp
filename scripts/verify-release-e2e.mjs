@@ -409,7 +409,7 @@ export function verifyMsiInPlaceUpgradeOnCi(msiPath, expectedVersion) {
     "try {",
     "  $headers = @{ 'User-Agent' = 'LocalMCP-Release-E2E' }",
     "  if ($env:GITHUB_TOKEN) { $headers['Authorization'] = \"Bearer $($env:GITHUB_TOKEN)\" }",
-    "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/ssesweb/local-mcp/releases/latest' -Headers $headers -TimeoutSec 20",
+    "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/newwangshaofeng/local-mcp/releases/latest' -Headers $headers -TimeoutSec 20",
     "  $asset = $rel.assets | Where-Object { $_.name -match '^LocalMCP-[0-9]+\\.[0-9]+\\.[0-9]+-win-x64\\.msi$' } | Select-Object -First 1",
     "  if ($asset) {",
     "    Write-Host \"[verify-e2e] Downloading previous release MSI $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB)...\"",

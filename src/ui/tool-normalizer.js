@@ -200,7 +200,7 @@ export function classifyToolVariant(rawName, rawArgs = null) {
     return "edit";
   }
 
-  if (c === "write" || c === "writefile" || c === "writetofile" || c === "createfile" || c === "transferfile") {
+  if (c === "write" || c === "writefile" || c === "writetofile" || c === "create" || c === "createfile" || c === "transferfile") {
     return "write";
   }
 
@@ -217,6 +217,7 @@ export function classifyToolVariant(rawName, rawArgs = null) {
     c === "runpowershell" ||
     c === "runapplescript" ||
     c === "runcommand" ||
+    c === "execute" ||
     c === "executebash" ||
     c === "exec" ||
     c === "execcommand" ||
@@ -264,6 +265,7 @@ export function classifyToolVariant(rawName, rawArgs = null) {
     c === "websearch" ||
     c === "websearchcall" ||
     c === "webfetch" ||
+    c === "fetchurl" ||
     c === "searchweb" ||
     c === "readurlcontent" ||
     c === "multisearch" ||
@@ -367,7 +369,7 @@ export function resolveCanonicalToolName(shortName, variant = "others") {
     return "search_code";
   }
   if (variant === "web") {
-    if (c === "webfetch" || c === "readurlcontent") return "web_fetch";
+    if (c === "webfetch" || c === "fetchurl" || c === "readurlcontent") return "web_fetch";
     if (String(shortName || "").toLowerCase().startsWith("browser_")) return String(shortName).toLowerCase();
     return "web_search";
   }
@@ -811,6 +813,7 @@ const KNOWN_COLLAB_ENGINES = new Set([
   "ag",
   "codex",
   "claude",
+  "droid",
   "dsh",
   "opencode",
   "gemini",
@@ -845,6 +848,7 @@ function isShellToolKey(c) {
     c === "runshell" ||
     c === "runpowershell" ||
     c === "runcommand" ||
+    c === "execute" ||
     c === "executebash" ||
     c === "exec" ||
     c === "execcommand" ||

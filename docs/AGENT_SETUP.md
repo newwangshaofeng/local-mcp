@@ -11,7 +11,7 @@ Execute this specification directly on the user's machine. Proceed end-to-end wi
 Run the official one-line installer (resumable download + SHA-256 verification + silent MSI install + auto-launch):
 
 ```powershell
-irm https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.ps1 | iex
 ```
 
 Direct silent MSI install (if `LocalMCP-win-x64.msi` is already downloaded):
@@ -31,7 +31,7 @@ Standard executable and data paths:
 Run the official one-line installer (resolves latest release ZIP, verifies SHA-256, clears quarantine, launches app):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.sh | bash
 ```
 
 Manual `.app` / DMG quarantine fix and launch:

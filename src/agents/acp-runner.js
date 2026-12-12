@@ -14,6 +14,59 @@ const DEFAULT_POOL_IDLE_MS = 5 * 60_000;
 const EVENT_FLUSH_INTERVAL_MS = 80;
 const MAX_OUTPUT_SNIPPET_CHARS = 4000;
 
+const DROID_SHELL_EXIT_RE = /(?:^|\n)\[Process exited with code (-?\d+)\]$/u;
+const DROID_SHELL_FAIL_RE = /^Error: Command failed \(exit code: -?\d+\)(?:\n|$)/u;
+const DROID_SHELL_SILENT_OK = "Command completed successfully";
+
+export function parseDroidShellOutput(output) {
+  if (typeof output !== "string") return null;
+  const match = DROID_SHELL_EXIT_RE.exec(output);
+  if (!match) return null;
+  let end = match.index;
+  while (end > 0 && output[end - 1] === "\n") end -= 1;
+  const stdout = output.slice(0, end).replace(DROID_SHELL_FAIL_RE, "");
+  return {
+    stdout: stdout === DROID_SHELL_SILENT_OK ? "" : stdout,
+    exitCode: Number(match[1]),
+  };
+}
+
+const AUTONOMY_MODE_ALIASES = Object.freeze({
+  ask: "normal",
+  normal: "normal",
+  spec: "spec",
+  "auto-low": "auto-low",
+  low: "auto-low",
+  auto: "auto-medium",
+  "auto-medium": "auto-medium",
+  medium: "auto-medium",
+  full: "auto-high",
+  "full-access": "auto-high",
+  "auto-high": "auto-high",
+  high: "auto-high",
+});
+
+function resolveDroidAutonomyOverride({ modeId = "", policyMode = "default", autonomyOpt = null } = {}) {
+  const cleanMode = String(modeId || "").trim().toLowerCase();
+  const cleanPolicy = String(policyMode || "").trim().toLowerCase();
+  let desired = "";
+  if (cleanMode) {
+    desired = AUTONOMY_MODE_ALIASES[cleanMode] || String(modeId || "").trim();
+  } else if (cleanPolicy === "strict" || cleanPolicy === "strict_deny") {
+    desired = "normal";
+  } else if (cleanPolicy === "auto_allow" || cleanPolicy === "auto_approve") {
+    desired = "auto-high";
+  }
+  if (!desired) return "";
+  const opts = Array.isArray(autonomyOpt?.options) ? autonomyOpt.options : [];
+  if (opts.length > 0) {
+    const exact = opts.find((o) => String(o?.value || o?.id || "").toLowerCase() === desired.toLowerCase());
+    if (exact) return String(exact.value || exact.id);
+    if (!cleanMode) return "";
+  }
+  return desired;
+}
+
 const ACP_KIND_DEFAULT_TOOL = Object.freeze({
   read: "read_file",
   edit: "edit_file",
@@ -71,10 +124,23 @@ function normalizeAcpToolStatus(rawStatus) {
   return "running";
 }
 
-function extractDiffPreviewPayload(tc, client) {
+function extractDiffPreviewPayload(tc, client, { engine = "" } = {}) {
   const contentList = Array.isArray(tc?.content) ? tc.content : [];
   const diffs = [];
   const textParts = [];
+  const isDroid = String(engine || "").toLowerCase() === "droid";
+  const seenTextParts = isDroid ? new Set() : null;
+
+  const pushTextPart = (txt) => {
+    const clean = String(txt || "");
+    if (!clean) return;
+    if (seenTextParts) {
+      const key = clean.trim();
+      if (!key || seenTextParts.has(key)) return;
+      seenTextParts.add(key);
+    }
+    textParts.push(clean);
+  };
 
   for (const block of contentList) {
     if (!block || typeof block !== "object") continue;
@@ -87,13 +153,13 @@ function extractDiffPreviewPayload(tc, client) {
       });
     } else if (block.type === "terminal" && block.terminalId) {
       const termText = client?.getTerminalText?.(block.terminalId);
-      if (termText) textParts.push(termText);
+      if (termText) pushTextPart(termText);
     } else if (block.type === "content" && block.content) {
       const txt = extractAcpContentText(block.content);
-      if (txt) textParts.push(txt);
+      if (txt) pushTextPart(txt);
     } else {
       const txt = extractAcpContentText(block);
-      if (txt) textParts.push(txt);
+      if (txt) pushTextPart(txt);
     }
   }
 
@@ -103,14 +169,28 @@ function extractDiffPreviewPayload(tc, client) {
       typeof tc.rawOutput === "string" ? tc.rawOutput : JSON.stringify(tc.rawOutput, null, 2)
     );
   }
+
+  let exitCode = null;
+  const isDroidExecute =
+    isDroid &&
+    (String(tc?.kind || "").trim().toLowerCase() === "execute" ||
+      /^execute$/i.test(String(tc?.name || tc?.title || "").trim()));
+  if (isDroidExecute && output) {
+    const parsedShell = parseDroidShellOutput(output);
+    if (parsedShell) {
+      output = parsedShell.stdout;
+      exitCode = parsedShell.exitCode;
+    }
+  }
+
   if (output.length > MAX_OUTPUT_SNIPPET_CHARS) {
     output = `${output.slice(0, MAX_OUTPUT_SNIPPET_CHARS - 24)}\n... (truncated)`;
   }
 
-  return { diffs, output };
+  return { diffs, output, exitCode };
 }
 
-function formatToolCallForTimeline(tc, client, timestamp) {
+function formatToolCallForTimeline(tc, client, timestamp, { engine = "" } = {}) {
   const acpKind = String(tc?.kind || "other").trim().toLowerCase() || "other";
   const title = sanitizeSensitiveText(String(tc?.title || tc?.name || "")).trim();
   const locations = Array.isArray(tc?.locations)
@@ -121,7 +201,9 @@ function formatToolCallForTimeline(tc, client, timestamp) {
         }))
         .filter((loc) => loc.path)
     : [];
-  const { diffs, output } = extractDiffPreviewPayload(tc, client);
+  const { diffs, output, exitCode } = extractDiffPreviewPayload(tc, client, { engine });
+  const baseStatus = normalizeAcpToolStatus(tc?.status);
+  const status = typeof exitCode === "number" && exitCode !== 0 && baseStatus === "completed" ? "error" : baseStatus;
 
   let inputSummary = "";
   if (tc?.rawInput !== undefined && tc?.rawInput !== null) {
@@ -150,10 +232,11 @@ function formatToolCallForTimeline(tc, client, timestamp) {
     name: acpKindToToolName(acpKind, tc),
     acpKind,
     title: title || acpKindToToolName(acpKind, tc),
-    status: normalizeAcpToolStatus(tc?.status),
+    status,
     acpStatus: String(tc?.status || "pending"),
     input: inputSummary,
     output,
+    ...(typeof exitCode === "number" ? { exitCode } : {}),
     ...(tc?.rawInput !== undefined ? { rawInput: tc.rawInput } : {}),
     ...(firstDiff
       ? {
@@ -357,6 +440,7 @@ export class AcpTaskManager {
         engine: String(engine || overrides.acpEngine || "acp"),
         bin: overrides.acpCommand,
         args: Array.isArray(overrides.acpArgs) ? overrides.acpArgs : [],
+        acpEnv: overrides.acpEnv && typeof overrides.acpEnv === "object" ? { ...overrides.acpEnv } : {},
         acpCommand: `${overrides.acpCommand} ${(overrides.acpArgs || []).join(" ")}`.trim(),
         protocolVersion: 1,
       };
@@ -371,6 +455,7 @@ export class AcpTaskManager {
           engine: detected.engine || String(engine || "acp"),
           bin: String(engine || "acp"),
           args: Array.isArray(detected.acpArgs) ? detected.acpArgs : [],
+          acpEnv: detected.acpEnv && typeof detected.acpEnv === "object" ? { ...detected.acpEnv } : {},
           acpCommand: String(engine || "acp"),
           protocolVersion: 1,
         };
@@ -381,6 +466,7 @@ export class AcpTaskManager {
       engine: detected.engine,
       bin: detected.acpBin,
       args: detected.acpArgs,
+      acpEnv: detected.acpEnv && typeof detected.acpEnv === "object" ? { ...detected.acpEnv } : {},
       acpCommand: detected.acpCommand,
       protocolVersion: detected.protocolVersion || 1,
     };
@@ -425,11 +511,13 @@ export class AcpTaskManager {
       }
     }
 
+    const clientEnv =
+      spec.acpEnv && Object.keys(spec.acpEnv).length > 0 ? { ...this.env, ...spec.acpEnv } : this.env;
     const client = this.clientFactory({
       command: spec.bin,
       args: spec.args,
       cwd,
-      env: this.env,
+      env: clientEnv,
       config: this.config,
       policyMode,
     });
@@ -474,7 +562,18 @@ export class AcpTaskManager {
     let effectiveSessionId = cleanSid;
     if (cleanSid) {
       let loaded = false;
-      if (client.agentCapabilities?.loadSession) {
+      if (client.agentCapabilities?.sessionCapabilities?.resume) {
+        try {
+          await client.resumeSession({ sessionId: cleanSid, cwd });
+          loaded = true;
+        } catch (err) {
+          if (err?.code !== ACP_ERROR_CODES.RESOURCE_NOT_FOUND && err?.code !== ACP_ERROR_CODES.METHOD_NOT_FOUND) {
+            await client.close().catch(() => {});
+            throw err;
+          }
+        }
+      }
+      if (!loaded && client.agentCapabilities?.loadSession) {
         try {
           entry.replaying = true;
           await client.loadSession({ sessionId: cleanSid, cwd });
@@ -489,17 +588,6 @@ export class AcpTaskManager {
           entry.replaying = false;
         }
       }
-      if (!loaded && client.agentCapabilities?.sessionCapabilities?.resume) {
-        try {
-          await client.resumeSession({ sessionId: cleanSid, cwd });
-          loaded = true;
-        } catch (err) {
-          if (err?.code !== ACP_ERROR_CODES.RESOURCE_NOT_FOUND && err?.code !== ACP_ERROR_CODES.METHOD_NOT_FOUND) {
-            await client.close().catch(() => {});
-            throw err;
-          }
-        }
-      }
       if (!loaded) {
         const created = await client.newSession({ cwd });
         effectiveSessionId = created.sessionId;
@@ -509,16 +597,41 @@ export class AcpTaskManager {
       effectiveSessionId = created.sessionId;
     }
 
-    if (modeId && typeof client.setMode === "function") {
+    const sessionState = client._sessions?.get?.(effectiveSessionId);
+    const configOpts = Array.isArray(sessionState?.configOptions) ? sessionState.configOptions : [];
+    const autonomyOpt = configOpts.find((o) => {
+      const id = String(o?.id || "").toLowerCase();
+      const cat = String(o?.category || "").toLowerCase();
+      if (id === "autonomy_level") return true;
+      if (cat === "mode" && Array.isArray(o?.options)) {
+        return o.options.some((opt) => /^auto-(?:low|medium|high)$/i.test(String(opt?.value || opt?.id || "")));
+      }
+      return false;
+    });
+
+    let autonomyHandled = false;
+    if (autonomyOpt) {
+      const targetAutonomy = resolveDroidAutonomyOverride({ modeId, policyMode, autonomyOpt });
+      if (targetAutonomy && typeof client.setConfigOption === "function") {
+        try {
+          await client.setConfigOption(effectiveSessionId, autonomyOpt.id, targetAutonomy);
+          autonomyHandled = true;
+        } catch (err) {
+          console.warn(
+            `[AcpManager] Failed to set autonomy_level '${targetAutonomy}':`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
+    }
+
+    if (modeId && !autonomyHandled && typeof client.setMode === "function") {
       try {
         await client.setMode(effectiveSessionId, modeId);
       } catch {
         // Not all ACP agents expose custom modes; ignore unsupported mode switches cleanly.
       }
     }
-
-    const sessionState = client._sessions?.get?.(effectiveSessionId);
-    const configOpts = Array.isArray(sessionState?.configOptions) ? sessionState.configOptions : [];
     const cleanModel = String(model || "").trim();
     if (cleanModel) {
       const modelOpt = configOpts.find((o) => {
@@ -797,7 +910,7 @@ export class AcpTaskManager {
         const tcId = String(update.toolCallId || "").trim();
         if (!tcId) return;
         const fullTc = sessionState?.toolCalls?.get(tcId) || update;
-        const formatted = formatToolCallForTimeline(fullTc, entry.client, ts);
+        const formatted = formatToolCallForTimeline(fullTc, entry.client, ts, { engine: spec.engine });
         const existingIdx = run.toolIdxById.get(tcId);
         if (typeof existingIdx === "number") {
           run.items[existingIdx] = formatted;
@@ -1177,25 +1290,49 @@ export class AcpTaskManager {
 /**
  * Create a zero-glue standard ACP provider adapter from an `ACP_AGENT_CATALOG` definition.
  */
-export function createAcpProvider({ def, env = process.env, homeDir = os.homedir(), acpManager = null } = {}) {
+export function createAcpProvider({
+  def,
+  env = process.env,
+  homeDir = os.homedir(),
+  acpManager = null,
+  dataDir = "",
+  preferDiskSessionScanner = false,
+  evaluateAvailability = null,
+} = {}) {
   const engine = String(def?.engine || "").trim().toLowerCase();
   return {
     name: engine,
+    preferDiskSessionScanner: Boolean(preferDiskSessionScanner),
     probe() {
       const info = detectAcpAgent(def || engine, { env, home: homeDir });
-      return {
+      const installed = Boolean(info.acpSupported);
+      const baseProbe = {
         engine,
         label: info.label || def?.label || engine,
-        available: Boolean(info.acpSupported),
+        installed,
+        available: installed,
+        cliInstalled: installed,
+        cliReady: installed,
+        supportsPush: installed,
+        foregroundPush: false,
+        queueSupported: installed,
         transport: "acp",
         executable: info.acpBin || "",
         onPath: Boolean(info.onPath),
         source: info.source || "none",
-        acpSupported: Boolean(info.acpSupported),
+        ...(dataDir ? { dataDir } : {}),
+        detail: installed
+          ? `ACP (${info.acpCommand})`
+          : `${info.label || def?.label || engine} CLI not installed`,
+        acpSupported: installed,
         acpCommand: info.acpCommand || "",
-        protocolVersion: info.acpSupported ? info.protocolVersion : null,
+        protocolVersion: installed ? info.protocolVersion : null,
         acpRegistryId: info.registryId || "",
       };
+      if (typeof evaluateAvailability === "function") {
+        return evaluateAvailability(baseProbe, { info, env, homeDir });
+      }
+      return baseProbe;
     },
     listSessions() {
       return acpManager ? acpManager.listKnownSessions({ engine }) : [];

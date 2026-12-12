@@ -2,6 +2,7 @@ import { foldTimelineItems } from "./sessions/io-cache.js";
 import { scanAntigravitySessionIds, scanAntigravitySessions } from "./sessions/antigravity.js";
 import { scanClaudeSessionIds, scanClaudeSessions } from "./sessions/claude.js";
 import { scanCodexSessionIds, scanCodexSessions } from "./sessions/codex.js";
+import { scanDroidSessionIds, scanDroidSessions } from "./sessions/droid.js";
 import { scanDshSessionIds, scanDshSessions } from "./sessions/dsh.js";
 import { scanGeminiSessionIds, scanGeminiSessions } from "./sessions/gemini.js";
 import { scanOpenCodeSessionIds, scanOpenCodeSessions } from "./sessions/opencode.js";
@@ -14,6 +15,7 @@ export {
   scanAntigravitySessions,
   scanCodexSessions,
   scanClaudeSessions,
+  scanDroidSessions,
   scanDshSessions,
   scanOpenCodeSessions,
   scanWorkBuddySessions,
@@ -26,6 +28,7 @@ const SESSION_ID_SCANNERS = {
   antigravity: scanAntigravitySessionIds,
   codex: scanCodexSessionIds,
   claude: scanClaudeSessionIds,
+  droid: scanDroidSessionIds,
   dsh: scanDshSessionIds,
   opencode: scanOpenCodeSessionIds,
   zcode: scanZCodeSessionIds,

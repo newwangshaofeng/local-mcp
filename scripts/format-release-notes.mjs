@@ -6,11 +6,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export function buildReleaseNotesMarkdown({
   tagName,
-  repoUrl = "https://github.com/ssesweb/local-mcp",
+  repoUrl = "https://github.com/newwangshaofeng/local-mcp",
   versionMeta = {},
   checksumLines = [],
 } = {}) {
-  const cleanRepo = String(repoUrl || "https://github.com/ssesweb/local-mcp")
+  const cleanRepo = String(repoUrl || "https://github.com/newwangshaofeng/local-mcp")
     .replace(/^git\+/, "")
     .replace(/\.git$/, "")
     .replace(/\/+$/, "");
@@ -49,12 +49,12 @@ export function buildReleaseNotesMarkdown({
   lines.push("");
   lines.push("**macOS**");
   lines.push("```bash");
-  lines.push("curl -fsSL https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.sh | bash");
+  lines.push("curl -fsSL https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.sh | bash");
   lines.push("```");
   lines.push("");
   lines.push("**Windows (PowerShell)**");
   lines.push("```powershell");
-  lines.push("irm https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.ps1 | iex");
+  lines.push("irm https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.ps1 | iex");
   lines.push("```");
   lines.push("");
 
@@ -138,7 +138,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     : [];
   const md = buildReleaseNotesMarkdown({
     tagName,
-    repoUrl: pkg.repository?.url || "https://github.com/ssesweb/local-mcp",
+    repoUrl: pkg.repository?.url || "https://github.com/newwangshaofeng/local-mcp",
     versionMeta: vj,
     checksumLines,
   });

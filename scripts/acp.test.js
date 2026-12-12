@@ -15,6 +15,7 @@ import {
   evaluateAcpPermissionPolicy,
 } from "../src/agents/acp-client.js";
 import { detectAcpAgent, enrichProbeWithAcp } from "../src/agents/acp-registry.js";
+import { parseDroidShellOutput } from "../src/agents/acp-runner.js";
 import { createAgentHub } from "../src/agents/hub.js";
 import { createAntigravityAdapter } from "../src/agents/providers.js";
 import { createRuntimeConfig } from "../src/core/config.js";
@@ -948,4 +949,359 @@ test("AgentHub supports agent_notify approval and agent_result cancel on ACP tas
   });
   assert.equal(cancelled.ok, true);
   assert.equal(cancelled.task.status, "cancelled");
+});
+
+test("Factory Droid ACP registry, shell output dialect, elicitation cancel, autonomy policy, and resume-first fallback", async (t) => {
+  const dir = await makeTempWorkspace(t);
+  const workDir = path.join(dir, "proj");
+  const home = path.join(dir, "home");
+  await mkdir(workDir, { recursive: true });
+  await mkdir(path.join(home, "bin"), { recursive: true });
+
+  // 1. detectAcpAgent("droid") resolves command, args, and anti-auto-update acpEnv
+  const fakeDroidBin = path.join(home, "bin", os.platform() === "win32" ? "droid.exe" : "droid");
+  await writeFile(fakeDroidBin, "mock", "utf8");
+  const detected = detectAcpAgent("droid", {
+    home,
+    env: { DROID_BIN: fakeDroidBin },
+    platform: os.platform(),
+  });
+  assert.equal(detected.engine, "droid");
+  assert.equal(detected.acpSupported, true);
+  assert.equal(detected.acpBin, fakeDroidBin);
+  assert.deepEqual(detected.acpArgs, ["exec", "--output-format", "acp"]);
+  assert.equal(detected.acpEnv?.DROID_DISABLE_AUTO_UPDATE, "true");
+  assert.equal(detected.acpEnv?.FACTORY_DROID_AUTO_UPDATE_ENABLED, "false");
+  assert.match(detected.acpCommand, /exec --output-format acp$/);
+
+  // 2. Droid Execute output dialect parser (ok, silent ok, non-zero exit code)
+  assert.deepEqual(parseDroidShellOutput("hello world\n[Process exited with code 0]"), {
+    stdout: "hello world",
+    exitCode: 0,
+  });
+  assert.deepEqual(parseDroidShellOutput("Command completed successfully\n[Process exited with code 0]"), {
+    stdout: "",
+    exitCode: 0,
+  });
+  assert.deepEqual(
+    parseDroidShellOutput("Error: Command failed (exit code: 2)\nsyntax error\n[Process exited with code 2]"),
+    {
+      stdout: "syntax error",
+      exitCode: 2,
+    }
+  );
+  assert.equal(parseDroidShellOutput("plain text without trailer"), null);
+
+  // 3. Mock Droid ACP agent script covering elicitation/create -> -32000, autonomy_level, Execute dedupe, and resume -> load fallback
+  const droidMockPath = path.join(dir, "mock-droid-acp.mjs");
+  await writeFile(
+    droidMockPath,
+    `
+import readline from "node:readline";
+const mode = process.env.MOCK_DROID_MODE || "normal";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let nextReqId = 500;
+const pending = new Map();
+const events = [];
+
+function send(msg) {
+  process.stdout.write(JSON.stringify(msg) + "\\n");
+}
+function reqClient(method, params) {
+  const id = nextReqId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+
+const autonomyConfig = {
+  id: "autonomy_level",
+  name: "Autonomy Level",
+  category: "mode",
+  type: "select",
+  currentValue: "auto-high",
+  options: [
+    { value: "normal", name: "Auto (Off)" },
+    { value: "spec", name: "Spec" },
+    { value: "auto-low", name: "Auto (Low)" },
+    { value: "auto-medium", name: "Auto (Medium)" },
+    { value: "auto-high", name: "Auto (High)" },
+  ],
+};
+
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id != null && !msg.method) {
+    const p = pending.get(msg.id);
+    if (p) {
+      pending.delete(msg.id);
+      if (msg.error) p.reject(msg.error);
+      else p.resolve(msg.result);
+    }
+    return;
+  }
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "@factory/cli", title: "Factory Droid", version: "1.33.0" },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {}, list: {}, close: {} },
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    if (mode === "unauth") {
+      const elic = await reqClient("elicitation/create", {
+        mode: "url",
+        message: "Sign in at https://app.factory.ai/device",
+        url: "https://app.factory.ai/device",
+      });
+      if (elic?.action === "cancel") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32000, message: "Authentication required" },
+        });
+      } else {
+        send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "authed-sess" } });
+      }
+      return;
+    }
+    events.push("new");
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { sessionId: "droid-sess-1", configOptions: [autonomyConfig] },
+    });
+    return;
+  }
+  if (msg.method === "session/resume") {
+    events.push("resume:" + msg.params.sessionId);
+    if (mode === "resume_fallback") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: "Session not found in resume" } });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { configOptions: [autonomyConfig] },
+    });
+    return;
+  }
+  if (msg.method === "session/load") {
+    events.push("load:" + msg.params.sessionId);
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { configOptions: [autonomyConfig] },
+    });
+    return;
+  }
+  if (msg.method === "session/set_config_option") {
+    events.push("set:" + msg.params.configId + "=" + msg.params.value);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [{ ...autonomyConfig, currentValue: msg.params.value }] } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tc_exec_1",
+          name: "Execute",
+          title: "Execute",
+          kind: "execute",
+          status: "completed",
+          rawInput: { command: "echo hi && exit 0" },
+          content: [
+            { type: "content", content: { type: "text", text: "hi\\n[Process exited with code 0]" } },
+            { type: "content", content: { type: "text", text: "hi\\n[Process exited with code 0]" } },
+          ],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tc_exec_2",
+          name: "Execute",
+          title: "Execute",
+          kind: "execute",
+          status: "completed",
+          rawInput: { command: "false" },
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: "Error: Command failed (exit code: 1)\\nbad\\n[Process exited with code 1]" },
+            },
+          ],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "events=" + events.join(",") + ";env=" + String(process.env.DROID_DISABLE_AUTO_UPDATE) },
+        },
+      },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    "utf8"
+  );
+
+  // 3a. Unauthenticated elicitation/create is auto-cancelled -> -32000 Authentication required
+  const unauthClient = createAcpClient({
+    command: droidMockPath,
+    args: [],
+    cwd: workDir,
+    env: { ...process.env, MOCK_DROID_MODE: "unauth" },
+  });
+  t.after(async () => {
+    await unauthClient.close().catch(() => {});
+  });
+  await unauthClient.start();
+  await unauthClient.initialize();
+  await assert.rejects(
+    () => unauthClient.newSession({ cwd: workDir }),
+    (err) => err instanceof AcpClientError && err.code === ACP_ERROR_CODES.AUTH_REQUIRED && err.issue === "not_logged_in"
+  );
+  await unauthClient.close();
+
+  // 3b. AcpTaskManager: autonomy_level default preserved, explicit modeId/policyMode override, Execute dedupe + exitCode, resume-first & fallback
+  const cfg = createRuntimeConfig({
+    cwd: workDir,
+    env: { ALLOW_AGENTS: "1", ALLOW_WRITES: "1", ALLOW_SHELL: "1", LOCAL_CONTROL_ROOTS: workDir },
+  });
+  let mockDroidMode = "normal";
+  const hub = createAgentHub({
+    baseDir: cfg.state.artifactDir,
+    defaultCwd: workDir,
+    getAllowedRoots: () => [workDir],
+    homeDir: home,
+    config: cfg,
+    acpClientFactory: (opts) =>
+      createAcpClient({
+        ...opts,
+        command: droidMockPath,
+        args: [],
+        env: { ...process.env, ...(opts.env || {}), MOCK_DROID_MODE: mockDroidMode },
+      }),
+  });
+  t.after(async () => {
+    await hub.close();
+  });
+
+  const waitDone = async (taskId) => {
+    for (let i = 0; i < 60; i += 1) {
+      const r = await hub.getOrUpdateResult({ task_id: taskId });
+      if (r.task.status === "completed" || r.task.status === "failed") return r.task;
+      await new Promise((r2) => setTimeout(r2, 30));
+    }
+    throw new Error(`Timed out waiting for task ${taskId}`);
+  };
+
+  // Default policyMode ("default") & empty mode -> must NOT override autonomy_level
+  const tDefault = await hub.dispatchTask({
+    engine: "droid",
+    prompt: "Check default autonomy",
+    cwd: workDir,
+    from_agent: "tester",
+  });
+  const doneDefault = await waitDone(tDefault.task.taskId);
+  assert.equal(doneDefault.status, "completed");
+  assert.match(doneDefault.result?.summary || "", /events=new;env=true/);
+
+  // Verify Droid Execute dedupe + exitCode normalization on timeline
+  const tl = hub.acpManager.readTaskTimeline(tDefault.task.taskId);
+  const exec1 = tl.items.find((it) => it.kind === "tool" && it.toolCallId === "tc_exec_1");
+  const exec2 = tl.items.find((it) => it.kind === "tool" && it.toolCallId === "tc_exec_2");
+  assert.equal(exec1?.output, "hi");
+  assert.equal(exec1?.exitCode, 0);
+  assert.equal(exec1?.status, "completed");
+  assert.equal(exec2?.output, "bad");
+  assert.equal(exec2?.exitCode, 1);
+  assert.equal(exec2?.status, "error");
+
+  // Evict pooled client so subsequent dispatches create fresh processes
+  for (const key of [...hub.acpManager.clients.keys()]) {
+    await hub.acpManager.evictPoolEntry(key);
+  }
+
+  // Explicit modeId="ask" -> maps to autonomy_level="normal"
+  const tMode = await hub.dispatchTask({
+    engine: "droid",
+    prompt: "Check mode override",
+    cwd: workDir,
+    mode: "ask",
+    from_agent: "tester",
+  });
+  const doneMode = await waitDone(tMode.task.taskId);
+  assert.match(doneMode.result?.summary || "", /events=new,set:autonomy_level=normal;/);
+
+  for (const key of [...hub.acpManager.clients.keys()]) {
+    await hub.acpManager.evictPoolEntry(key);
+  }
+
+  // policyMode="strict" -> maps to autonomy_level="normal"
+  const tStrict = await hub.dispatchTask({
+    engine: "droid",
+    prompt: "Check strict policy",
+    cwd: workDir,
+    profile: "strict",
+    from_agent: "tester",
+  });
+  const doneStrict = await waitDone(tStrict.task.taskId);
+  assert.match(doneStrict.result?.summary || "", /events=new,set:autonomy_level=normal;/);
+
+  for (const key of [...hub.acpManager.clients.keys()]) {
+    await hub.acpManager.evictPoolEntry(key);
+  }
+
+  // Resume existing session -> prefers session/resume over session/load
+  const tResume = await hub.dispatchTask({
+    target: "droid:existing-sess-42",
+    prompt: "Resume cleanly",
+    cwd: workDir,
+    from_agent: "tester",
+  });
+  const doneResume = await waitDone(tResume.task.taskId);
+  assert.match(doneResume.result?.summary || "", /events=resume:existing-sess-42;/);
+
+  for (const key of [...hub.acpManager.clients.keys()]) {
+    await hub.acpManager.evictPoolEntry(key);
+  }
+
+  // When session/resume fails with RESOURCE_NOT_FOUND -> falls back to session/load
+  mockDroidMode = "resume_fallback";
+  const tFallback = await hub.dispatchTask({
+    target: "droid:existing-sess-99",
+    prompt: "Fallback to load",
+    cwd: workDir,
+    from_agent: "tester",
+  });
+  const doneFallback = await waitDone(tFallback.task.taskId);
+  assert.match(doneFallback.result?.summary || "", /events=resume:existing-sess-99,load:existing-sess-99;/);
 });

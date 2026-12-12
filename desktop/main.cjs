@@ -65,8 +65,6 @@ const {
   ejectMountedLocalMcpDmgs,
   healWindowsInstalledShortcuts,
   isRunningFromMacDmgVolume,
-  isSafeIdleWindow,
-  isUpdateBlockedByCircuit,
   launchMacAppRelaunch,
   launchMacDmgMoveToApplications,
   launchMacSilentInstaller,
@@ -98,7 +96,6 @@ const {
 const { RuntimeManager } = require("./runtime-manager.cjs");
 const {
   countActiveAgentTasks,
-  normalizeUpdatePolicy,
 } = require("../src/core/update-state.cjs");
 
 const APP_DISPLAY_NAME = "本地智控";
@@ -1211,17 +1208,17 @@ class McpDesktopApplication {
 
   buildCliRepairCommand() {
     if (process.platform === "darwin") {
-      return "curl -fsSL https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.sh | bash";
+      return "curl -fsSL https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.sh | bash";
     }
     if (process.platform === "win32") {
-      return "irm https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.ps1 | iex";
+      return "irm https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.ps1 | iex";
     }
     return "npx -y localmcp-cli@latest --ui";
   }
 
   buildRecoveryContext(reason = "") {
     const report = this.buildDiagnosticReport(reason);
-    const releaseUrl = "https://github.com/ssesweb/local-mcp/releases/latest";
+    const releaseUrl = "https://github.com/newwangshaofeng/local-mcp/releases/latest";
     const cliRepairCmd = this.buildCliRepairCommand();
     const agentPrompt = [
       "LocalMCP 桌面客户端进入了崩溃恢复页，请帮我排查并修复（优先尝试在线更新或覆盖安装最新版，保留原有配置与密钥）：",
@@ -1587,6 +1584,11 @@ async function doOpenDir(){
         this.win.webContents.send("mcp-desktop:audit-event", entry);
       }
     });
+    this.runtime.on("task-event", (entry) => {
+      if (this.win && !this.win.isDestroyed()) {
+        this.win.webContents.send("mcp-desktop:task-event", entry);
+      }
+    });
     this.runtime.on("log-line", (entry) => {
       if (this.win && !this.win.isDestroyed() && this.win.isVisible() && !this.win.isMinimized()) {
         this.win.webContents.send("mcp-desktop:log-line", entry);
@@ -1857,105 +1859,10 @@ async function doOpenDir(){
     }
   }
 
-  syncAutoUpdateTimers({ runInitial = false } = {}) {
-    if (IS_SMOKE_TEST || this.quitting) {
-      this.clearAutoUpdateTimers();
-      return;
-    }
-    this.runtime.syncSettingsFromDiskIfChanged({ emit: false });
-    const policy = normalizeUpdatePolicy(this.runtime.settings.updatePolicy, this.runtime.settings.autoUpdate);
-    if (policy === "disabled") {
-      this.clearAutoUpdateTimers();
-      return;
-    }
-
-    const pollAndStage = async () => {
-      this.runtime.syncSettingsFromDiskIfChanged({ emit: false });
-      const activePolicy = normalizeUpdatePolicy(this.runtime.settings.updatePolicy, this.runtime.settings.autoUpdate);
-      if (
-        this.quitting ||
-        activePolicy === "disabled" ||
-        !this.runtime.isBundled ||
-        this.runtime.mode === "dev" ||
-        this.runtime.hasLocalCodeChanges() ||
-        this.runtime.isDownloadActive()
-      ) {
-        return;
-      }
-      try {
-        const info = await this.runtime.checkForUpdates({ silent: true });
-        if (
-          activePolicy === "auto_hot_notify_restart" &&
-          info?.hasUpdate &&
-          !info.killSwitch &&
-          info.rolloutAllowed !== false &&
-          !info.circuitBlocked &&
-          this.runtime.settings.autoUpdate !== false &&
-          !this.runtime.hasLocalCodeChanges() &&
-          !info.readyToApply &&
-          !this.runtime.isDownloadActive()
-        ) {
-          await this.runtime.prepareFullUpdateIfCompatible({ silent: true });
-        }
-      } catch {}
-    };
-
-    if (runInitial && !this.initialUpdatePollTimer) {
-      this.initialUpdatePollTimer = setTimeout(() => {
-        this.initialUpdatePollTimer = null;
-        void pollAndStage();
-      }, 4000);
-      this.initialUpdatePollTimer.unref?.();
-    }
-
-    if (!this.updatePollTimer) {
-      this.updatePollTimer = setInterval(() => {
-        void pollAndStage();
-      }, 90 * 60 * 1000);
-      this.updatePollTimer.unref?.();
-    }
-
-    if (!this.idleUpdateTimer) {
-      this.idleUpdateTimer = setInterval(() => {
-        this.runtime.syncSettingsFromDiskIfChanged({ emit: false });
-        const activePolicy = normalizeUpdatePolicy(this.runtime.settings.updatePolicy, this.runtime.settings.autoUpdate);
-        if (
-          this.quitting ||
-          activePolicy !== "auto_hot_notify_restart" ||
-          this.runtime.settings.autoUpdate === false ||
-          !this.runtime.isBundled ||
-          this.runtime.mode === "dev" ||
-          this.runtime.hasLocalCodeChanges()
-        ) {
-          return;
-        }
-        const upd = this.runtime.updateInfo;
-        if (!upd?.readyToApply || upd.downloading || upd.verifying || upd.killSwitch || upd.rolloutAllowed === false) return;
-        const circuit = isUpdateBlockedByCircuit(this.runtimePaths.dataDir, upd.latestVersion);
-        if (circuit.blocked) return;
-        const isWindowActive = Boolean(
-          this.win && !this.win.isDestroyed() && this.win.isVisible() && this.win.isFocused()
-        );
-        const check = isSafeIdleWindow({
-          dataDir: this.runtimePaths.dataDir,
-          startedAtMs: this.startedAtMs,
-          isWindowActive,
-        });
-        if (check.safe) {
-          const wasVisible = Boolean(this.win && !this.win.isDestroyed() && this.win.isVisible());
-          this.runtime.writeAppLog(
-            "info",
-            `Auto-applying verified full update v${upd.latestVersion} during idle window`
-          );
-          void this.launchPreparedFullUpdate({ forceSilent: !wasVisible }).catch((err) => {
-            const msg = err?.message || String(err);
-            recordUpdateApplyFailure(this.runtimePaths.dataDir, upd.latestVersion, msg);
-            this.runtime.writeAppLog("error", `Auto full-update failed: ${msg}`);
-          });
-        }
-      }, 3 * 60 * 1000);
-      this.idleUpdateTimer.unref?.();
-    }
+  // Manual-only updates: no background polling, silent staging, or idle auto-apply.
+  // Updates run only when the user (or an agent via self_update) explicitly checks / applies.
+  syncAutoUpdateTimers() {
+    this.clearAutoUpdateTimers();
   }
 
   async performAppRelaunch({ relaunchArgs = [] } = {}) {
@@ -2316,6 +2223,18 @@ async function doOpenDir(){
           return await this.runtime.getAgentQuotas({
             forceRefresh: Boolean(payload?.forceRefresh || payload?.refresh),
           });
+        case "listTasks":
+          return await this.runtime.listTasks(payload || {});
+        case "getTaskDetail":
+          return await this.runtime.getTaskDetail(payload?.taskId, payload || {});
+        case "cancelTask":
+          return await this.runtime.cancelTask(payload?.taskId, payload || {});
+        case "respondTaskPermission":
+          return await this.runtime.respondTaskPermission(payload?.taskId, payload || {});
+        case "dispatchTask":
+          return await this.runtime.dispatchTask(payload || {});
+        case "getTaskDispatchOptions":
+          return await this.runtime.getTaskDispatchOptions();
         case "importFrpConfigFile": {
           const res = await dialog.showOpenDialog(this.win, {
             title: "选择 frpc 配置文件",
@@ -2330,8 +2249,6 @@ async function doOpenDir(){
         }
         case "testFrpConnection":
           return await this.runtime.testFrpConnection(payload || {});
-        case "respondCommunityPrompt":
-          return this.runtime.respondCommunityPrompt(payload?.action);
         case "checkUpdates":
           return await this.runtime.checkForUpdates({
             silent: Boolean(payload?.silent),

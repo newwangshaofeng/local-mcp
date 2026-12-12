@@ -2,8 +2,29 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { appendLog, boundExistingLog } from "./bounded-log.js";
 
-function auditFields({ time, tool, ok, authKind, durationMs, caller }) {
-  return { time, tool, ok, authKind, durationMs, ...(caller ? { caller } : {}) };
+const BATCH_AUDIT_OPS = ["read", "write", "edit", "stat", "list"];
+
+// Whitelist-only batch summary: counts and flags, never paths or file content.
+function sanitizeBatchSummary(batch) {
+  if (!batch || typeof batch !== "object") return undefined;
+  const count = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Math.trunc(Number(value))) : 0);
+  const ops = {};
+  for (const op of BATCH_AUDIT_OPS) ops[op] = count(batch.ops?.[op]);
+  return {
+    total: count(batch.total),
+    ops,
+    succeeded: count(batch.succeeded),
+    failed: count(batch.failed),
+    skipped: count(batch.skipped),
+    dryRun: Boolean(batch.dryRun),
+    access: batch.access === "write" ? "write" : "read",
+    truncated: Boolean(batch.truncated),
+  };
+}
+
+function auditFields({ time, tool, ok, authKind, durationMs, caller, batch }) {
+  const safeBatch = sanitizeBatchSummary(batch);
+  return { time, tool, ok, authKind, durationMs, ...(caller ? { caller } : {}), ...(safeBatch ? { batch: safeBatch } : {}) };
 }
 
 export function createAuditLogger({ auditDir, maxMemoryEvents = 200 }) {

@@ -1,8 +1,8 @@
-﻿# LocalMCP Windows Installer (Desktop bundles Electron 45.6 / Node 24.23; CLI requires Node.js >= 24)
+# LocalMCP Windows Installer (Desktop bundles Electron 45.6 / Node 24.23; CLI requires Node.js >= 24)
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'ssesweb/local-mcp'
+$Repo = 'newwangshaofeng/local-mcp'
 $ReleaseBase = "https://github.com/$Repo/releases/latest/download"
 $MsiName = 'LocalMCP-win-x64.msi'
 $MsiUrl = "$ReleaseBase/$MsiName"

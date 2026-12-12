@@ -88,6 +88,16 @@ export const TOOL_CATALOG = Object.freeze([
     parentRel: [".config", "opencode"],
     meshTarget: true,
   },
+  {
+    id: "droid",
+    label: "Droid",
+    engine: "droid",
+    skillRel: [".factory", "skills"],
+    parentRel: [".factory"],
+    // Droid natively scans ~/.agents/skills (the mesh primary) in addition to
+    // ~/.factory/skills, so linking here would register every managed skill twice.
+    meshTarget: false,
+  },
 ]);
 
 export function resolveCatalogSkillDir(entry, homedir = os.homedir()) {

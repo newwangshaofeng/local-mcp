@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { detectAcpAgent } from "./acp-registry.js";
 import { isPidAlive } from "./process-utils.js";
 import { findExecutable } from "./providers/bin-resolve.js";
 
@@ -210,6 +211,8 @@ function discoverClaudeCatalog(homeDir, probe) {
 
 const agyModelsCache = new Map();
 const agyHubConfigsCache = new Map();
+const droidModelsCache = new Map();
+const DROID_DEFAULT_EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"];
 
 export const ANTIGRAVITY_PLACEHOLDER_MODEL_MAP = Object.freeze({
   MODEL_PLACEHOLDER_M532: { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", effort: "high" },
@@ -701,6 +704,202 @@ function mergeAcpSessionOptions(catalogByEngine, acpManager) {
   }
 }
 
+export function parseDroidHelpModels(raw) {
+  const models = [];
+  const seen = new Set();
+  const detailsByLabel = new Map();
+  let defaultModel = "";
+  let section = "";
+
+  for (const rawLine of String(raw || "").split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (/^Available Models:\s*$/i.test(trimmed)) {
+      section = "available";
+      continue;
+    }
+    if (/^Custom Models:\s*$/i.test(trimmed)) {
+      section = "custom";
+      continue;
+    }
+    if (/^Model details:\s*$/i.test(trimmed)) {
+      section = "details";
+      continue;
+    }
+    if (!trimmed) continue;
+    if (/^[A-Z][A-Za-z0-9 _-]+:\s*$/.test(rawLine) && !rawLine.startsWith(" ")) {
+      section = "";
+      continue;
+    }
+
+    if (section === "available" || section === "custom") {
+      const m = rawLine.match(/^\s{2,}(\S+)\s{2,}(.+?)\s*$/);
+      if (!m) continue;
+      const id = m[1].trim();
+      let label = m[2].trim();
+      if (/\(default\)\s*$/i.test(label)) {
+        if (!defaultModel) defaultModel = id;
+        label = label.replace(/\s*\(default\)\s*$/i, "").trim() || id;
+      }
+      addUniqueModel(models, seen, { id, label });
+    } else if (section === "details") {
+      const m = trimmed.match(
+        /^-\s+([^:]+):\s*supports reasoning:\s*(Yes|No);\s*supported:\s*\[([^\]]*)\];\s*default:\s*(\S+)/i
+      );
+      if (!m) continue;
+      const labelKey = m[1].trim().toLowerCase();
+      const supportsReasoning = m[2].toLowerCase() === "yes";
+      const supportedRaw = m[3]
+        .split(",")
+        .map((s) => normalizeEffortToken(s))
+        .filter((e) => e && e !== "none");
+      const defaultEffRaw = normalizeEffortToken(m[4]);
+      const defaultEffort = defaultEffRaw && defaultEffRaw !== "none" ? defaultEffRaw : "";
+      detailsByLabel.set(labelKey, {
+        efforts: supportsReasoning ? supportedRaw : [],
+        defaultEffort: supportsReasoning ? defaultEffort : "",
+      });
+    }
+  }
+
+  for (const m of models) {
+    const detail = detailsByLabel.get(String(m.label || "").toLowerCase());
+    if (!detail) continue;
+    if (Array.isArray(detail.efforts)) m.efforts = [...detail.efforts];
+    if (detail.defaultEffort) m.defaultEffort = detail.defaultEffort;
+  }
+
+  return { models, defaultModel };
+}
+
+export async function fetchDroidModelsCached(
+  droidBin,
+  { force = false, timeoutMs = 6000, execFileFn = execFileAsync } = {}
+) {
+  if (!droidBin) return { models: [], defaultModel: "" };
+  const now = Date.now();
+  const cached = droidModelsCache.get(droidBin);
+  if (!force && cached && now - cached.at < 120_000) {
+    return cached.data;
+  }
+  try {
+    const { stdout } = await execFileFn(droidBin, ["exec", "--help"], {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      windowsHide: true,
+    });
+    const parsed = parseDroidHelpModels(stdout);
+    if (parsed.models.length > 0) {
+      droidModelsCache.set(droidBin, { at: now, data: parsed });
+      return parsed;
+    }
+  } catch {}
+  return cached?.data || { models: [], defaultModel: "" };
+}
+
+export function discoverDroidCatalog(homeDir, probe, cliModelsResult = null) {
+  const settings = readJsonSafe(path.join(homeDir, ".factory", "settings.json")) || {};
+  const defaults =
+    settings.sessionDefaultSettings && typeof settings.sessionDefaultSettings === "object"
+      ? settings.sessionDefaultSettings
+      : {};
+  const cliModels = Array.isArray(cliModelsResult)
+    ? cliModelsResult
+    : Array.isArray(cliModelsResult?.models)
+    ? cliModelsResult.models
+    : [];
+  const cliDefaultModel =
+    !Array.isArray(cliModelsResult) && typeof cliModelsResult?.defaultModel === "string"
+      ? cliModelsResult.defaultModel
+      : "";
+
+  const defaultModel = String(defaults.model || settings.model || cliDefaultModel || "").trim();
+  const defaultEffort = normalizeEffortToken(defaults.reasoningEffort || settings.reasoningEffort || "");
+
+  const models = [];
+  const seen = new Set();
+
+  if (Array.isArray(settings.customModels)) {
+    for (const cm of settings.customModels) {
+      if (!cm || typeof cm !== "object") continue;
+      const id = String(cm.id || (cm.model ? `custom:${cm.model}` : "")).trim();
+      if (!id) continue;
+      const label = String(cm.displayName || cm.model || id).trim();
+      const cmEffort = normalizeEffortToken(cm.reasoningEffort || "");
+      addUniqueModel(models, seen, {
+        id,
+        label,
+        ...(cmEffort ? { defaultEffort: cmEffort } : {}),
+      });
+    }
+  }
+
+  for (const m of cliModels) {
+    if (!m?.id) continue;
+    if (seen.has(m.id)) {
+      const existing = models.find((x) => x.id === m.id);
+      if (existing) {
+        if ((!existing.efforts || existing.efforts.length === 0) && Array.isArray(m.efforts)) {
+          existing.efforts = [...m.efforts];
+        }
+        if (!existing.defaultEffort && m.defaultEffort) {
+          existing.defaultEffort = m.defaultEffort;
+        }
+      }
+      continue;
+    }
+    addUniqueModel(models, seen, m);
+  }
+
+  if (defaultModel && !seen.has(defaultModel)) {
+    addUniqueModel(models, seen, {
+      id: defaultModel,
+      label: defaultModel,
+      ...(defaultEffort ? { defaultEffort } : {}),
+    });
+  }
+
+  const effSet = new Set();
+  for (const m of models) {
+    if (Array.isArray(m.efforts)) {
+      for (const e of m.efforts) {
+        if (e && e !== "none") effSet.add(e);
+      }
+    }
+    if (m.defaultEffort && m.defaultEffort !== "none") effSet.add(m.defaultEffort);
+  }
+  if (defaultEffort && defaultEffort !== "none") effSet.add(defaultEffort);
+
+  const droidInstalled = Boolean(
+    probe?.cliInstalled || probe?.installed || probe?.acpSupported || existsSync(path.join(homeDir, ".factory"))
+  );
+  const efforts =
+    effSet.size > 0
+      ? DROID_DEFAULT_EFFORTS.filter((e) => effSet.has(e)).concat(
+          [...effSet].filter((e) => !DROID_DEFAULT_EFFORTS.includes(e))
+        )
+      : droidInstalled
+      ? [...DROID_DEFAULT_EFFORTS]
+      : [];
+
+  return {
+    engine: "droid",
+    defaultModel,
+    defaultEffort,
+    models,
+    efforts,
+    supportsEffort: efforts.length > 0,
+    effortType: efforts.length > 0 ? "effort" : "none",
+  };
+}
+
+function resolveLocalDroidBin(homeDir, droidProbe) {
+  if (droidProbe?.executable && existsSync(droidProbe.executable)) {
+    return droidProbe.executable;
+  }
+  const detected = detectAcpAgent("droid", { home: homeDir });
+  return detected.acpSupported ? detected.acpBin : "";
+}
+
 function resolveLocalAgyBin(homeDir, agyProbe) {
   if (agyProbe?.hasAgyCli && /agy/i.test(agyProbe?.executable || "")) {
     return agyProbe.executable;
@@ -717,17 +916,27 @@ function resolveLocalAgyBin(homeDir, agyProbe) {
   return "";
 }
 
-export function getEngineModelCatalogSync({ homeDir = os.homedir(), probes = [], acpManager = null, agyBin: agyBinOverride = "" } = {}) {
+export function getEngineModelCatalogSync({
+  homeDir = os.homedir(),
+  probes = [],
+  acpManager = null,
+  agyBin: agyBinOverride = "",
+  droidBin: droidBinOverride = "",
+} = {}) {
   const probeMap = new Map((Array.isArray(probes) ? probes : []).map((p) => [p.engine, p]));
   const agyProbe = probeMap.get("antigravity");
   const agyBin = agyBinOverride || resolveLocalAgyBin(homeDir, agyProbe);
   const cachedAgyModels = agyBin ? agyModelsCache.get(agyBin)?.models || [] : [];
   const cachedHubConfigs = agyHubConfigsCache.get(String(homeDir || os.homedir()))?.data || null;
+  const droidProbe = probeMap.get("droid");
+  const droidBin = droidBinOverride || resolveLocalDroidBin(homeDir, droidProbe);
+  const cachedDroidModels = droidBin ? droidModelsCache.get(droidBin)?.data || null : null;
 
   const catalog = {
     codex: discoverCodexCatalog(homeDir),
     claude: discoverClaudeCatalog(homeDir, probeMap.get("claude")),
     antigravity: discoverAntigravityCatalog(homeDir, agyProbe, cachedAgyModels, cachedHubConfigs),
+    droid: discoverDroidCatalog(homeDir, droidProbe, cachedDroidModels),
     dsh: discoverDshCatalog(homeDir),
     opencode: discoverOpenCodeCatalog(homeDir),
     zcode: discoverZCodeCatalog(homeDir),
@@ -757,6 +966,7 @@ export async function getEngineModelCatalog({
   acpManager = null,
   force = false,
   findAgyBin = null,
+  findDroidBin = null,
   execFileFn = execFileAsync,
 } = {}) {
   const probeMap = new Map((Array.isArray(probes) ? probes : []).map((p) => [p.engine, p]));
@@ -765,12 +975,20 @@ export async function getEngineModelCatalog({
   if (!agyBin) {
     agyBin = resolveLocalAgyBin(homeDir, agyProbe);
   }
+  const droidProbe = probeMap.get("droid");
+  let droidBin = typeof findDroidBin === "function" ? findDroidBin() : "";
+  if (!droidBin) {
+    droidBin = resolveLocalDroidBin(homeDir, droidProbe);
+  }
 
   const tasks = [fetchAgyHubModelConfigsCached(homeDir, { force })];
   if (agyBin) {
     tasks.push(fetchAgyModelsCached(agyBin, { force, execFileFn }));
   }
+  if (droidBin) {
+    tasks.push(fetchDroidModelsCached(droidBin, { force, execFileFn }));
+  }
   await Promise.all(tasks);
 
-  return getEngineModelCatalogSync({ homeDir, probes, acpManager, agyBin });
+  return getEngineModelCatalogSync({ homeDir, probes, acpManager, agyBin, droidBin });
 }

@@ -89,10 +89,7 @@ test("help and version aliases work in both locales", () => {
     assert.match(zh, /用法:/);
     assert.match(en, /Usage:/);
     assert.match(ja, /使い方:/);
-    assert.match(zh, /Quiet_Phoenix/);
-    assert.match(zh, /801123215/);
-    assert.match(en, /tongfeng5861#foxmail\.com/);
-    assert.doesNotMatch(zh + en + ja, /tongfeng5861@foxmail\.com/);
+    assert.doesNotMatch(zh + en + ja, /801123215|Quiet_Phoenix|tongfeng5861/);
   }
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
   for (const flag of ["-v", "--version"]) assert.equal(cli(flag).trim(), pkg.version);

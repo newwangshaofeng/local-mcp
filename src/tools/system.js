@@ -427,16 +427,13 @@ export function createSystemTools({ config, auth, agentHub = null, getToolMeta =
           },
           policy: {
             type: "string",
-            enum: ["auto_hot_notify_restart", "notify_only", "disabled"],
+            enum: ["notify_only", "disabled"],
           },
           notify_agent_on_update: {
             type: "boolean",
             description: "Toggle 1-time agent update notice.",
           },
-          auto_update: {
-            type: "boolean",
-            description: "Legacy auto-update toggle.",
-          },
+
           force: {
             type: "boolean",
             description: "Force apply.",
@@ -449,14 +446,12 @@ export function createSystemTools({ config, auth, agentHub = null, getToolMeta =
       _meta: toolMeta("Managing LocalMCP self-update", "LocalMCP self-update handled", CONTROL_SECURITY_SCHEMES),
       async handler(args, { authContext }) {
         const action = typeof args?.action === "string" ? args.action : "status";
-        const hasAutoUpdateArg = typeof args?.auto_update === "boolean";
         const hasPolicyArg = typeof args?.policy === "string";
         const hasNotifyArg = typeof args?.notify_agent_on_update === "boolean";
         if (
           action === "apply" ||
           action === "reload" ||
           action === "configure" ||
-          hasAutoUpdateArg ||
           hasPolicyArg ||
           hasNotifyArg
         ) {
@@ -470,7 +465,6 @@ export function createSystemTools({ config, auth, agentHub = null, getToolMeta =
           config,
           agentHub,
           mcpRuntime,
-          autoUpdateArg: hasAutoUpdateArg ? args.auto_update : undefined,
           policyArg: hasPolicyArg ? args.policy : undefined,
           notifyAgentOnUpdateArg: hasNotifyArg ? args.notify_agent_on_update : undefined,
           force: Boolean(args?.force),

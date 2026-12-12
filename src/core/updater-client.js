@@ -22,9 +22,9 @@ const {
 } = updateState;
 
 const DEFAULT_UPDATE_SOURCES = [
-  "https://api.github.com/repos/ssesweb/local-mcp/releases/latest",
-  "https://raw.githubusercontent.com/ssesweb/local-mcp/main/version.json",
-  "https://cdn.jsdelivr.net/gh/ssesweb/local-mcp@main/version.json",
+  "https://api.github.com/repos/newwangshaofeng/local-mcp/releases/latest",
+  "https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/version.json",
+  "https://cdn.jsdelivr.net/gh/newwangshaofeng/local-mcp@main/version.json",
 ];
 
 function readJsonSafe(filePath) {
@@ -62,10 +62,10 @@ export function readAutoUpdateSetting(artifactDir) {
   return readUpdatePreferences({ artifactDir }).autoUpdate;
 }
 
-export function writeStandaloneAutoUpdateSetting(artifactDir, enabled) {
-  const nextPolicy = Boolean(enabled) ? "auto_hot_notify_restart" : "notify_only";
-  writeUpdatePreferences({ artifactDir, policy: nextPolicy, autoUpdate: Boolean(enabled) });
-  return Boolean(enabled);
+export function writeStandaloneAutoUpdateSetting(artifactDir) {
+  // Manual-only updates: auto-update can no longer be enabled.
+  writeUpdatePreferences({ artifactDir, policy: "notify_only", autoUpdate: false });
+  return false;
 }
 
 export function readCachedUpdateState(artifactDir, currentVersion = "") {
@@ -502,7 +502,6 @@ export async function invokeSelfUpdate(
     config = null,
     agentHub = null,
     mcpRuntime = null,
-    autoUpdateArg = undefined,
     policyArg = undefined,
     notifyAgentOnUpdateArg = undefined,
     force = false,
@@ -516,7 +515,6 @@ export async function invokeSelfUpdate(
   const resolvedVersion = String(currentVersion || state.version || "");
   const artifactDir = String(state.artifactDir || "");
   const uiLanguage = String(state.uiLanguage || "auto");
-  const hasAutoUpdateArg = typeof autoUpdateArg === "boolean";
   const hasPolicyArg = typeof policyArg === "string" && policyArg.trim().length > 0;
   const hasNotifyArg = typeof notifyAgentOnUpdateArg === "boolean";
 
@@ -546,7 +544,6 @@ export async function invokeSelfUpdate(
           requestId,
           action: resolvedAction,
           force: Boolean(force),
-          ...(hasAutoUpdateArg ? { autoUpdate: Boolean(autoUpdateArg) } : {}),
           ...(hasPolicyArg ? { policy: normalizeUpdatePolicy(policyArg) } : {}),
           ...(hasNotifyArg ? { notifyAgentOnUpdate: Boolean(notifyAgentOnUpdateArg) } : {}),
           ...(mcpRuntime ? { mcpRuntime } : {}),
@@ -562,7 +559,7 @@ export async function invokeSelfUpdate(
     const isLegacyReloadFallback =
       resolvedAction === "reload" && !supervisorRes?.reloading && !supervisorRes?.reloaded;
     const isLegacyConfigureFallback =
-      resolvedAction === "configure" && !supervisorRes?.configured && (hasAutoUpdateArg || hasPolicyArg || hasNotifyArg);
+      resolvedAction === "configure" && !supervisorRes?.configured && (hasPolicyArg || hasNotifyArg);
 
     if (resolvedAction === "reload" && supervisorRes?.reloading) {
       recordReloadNotificationMarker(artifactDir);
@@ -624,15 +621,12 @@ export async function invokeSelfUpdate(
     };
   }
 
-  if (hasPolicyArg || hasAutoUpdateArg || hasNotifyArg) {
+  if (hasPolicyArg || hasNotifyArg) {
     const patch = {};
     if (hasPolicyArg) {
       const nextPolicy = normalizeUpdatePolicy(policyArg);
       patch.policy = nextPolicy;
       patch.autoUpdate = isAutoUpdateEnabledForPolicy(nextPolicy);
-    } else if (hasAutoUpdateArg) {
-      patch.autoUpdate = Boolean(autoUpdateArg);
-      patch.policy = Boolean(autoUpdateArg) ? "auto_hot_notify_restart" : "notify_only";
     }
     if (hasNotifyArg) {
       patch.notifyAgentOnUpdate = Boolean(notifyAgentOnUpdateArg);
@@ -669,7 +663,7 @@ export async function invokeSelfUpdate(
     return {
       ok: true,
       action: "status",
-      ...(hasAutoUpdateArg || hasPolicyArg || hasNotifyArg ? { configured: true } : {}),
+      ...(hasPolicyArg || hasNotifyArg ? { configured: true } : {}),
       mode: "standalone",
       liveHotSwapSupported: false,
       ...unified.updateInfo,
@@ -775,7 +769,7 @@ export async function invokeSelfUpdate(
       ...upgradeInfo,
       ok: remote.ok,
       action: "check",
-      ...(hasAutoUpdateArg || hasPolicyArg || hasNotifyArg ? { configured: true } : {}),
+      ...(hasPolicyArg || hasNotifyArg ? { configured: true } : {}),
       mode: "standalone",
       liveHotSwapSupported: false,
       ...(mcpRuntime ? { mcpRuntime } : {}),
@@ -828,24 +822,6 @@ export async function invokeSelfUpdate(
       upgradeInfo,
       message:
         "检测到磁盘 src/ 存在未重载的本地代码改动（reloadRequired=true）。为防止覆盖本地改动，已拦截升级；如需强制继续请传入 force=true。",
-    };
-  }
-
-  if (!prefs.autoUpdate && !force) {
-    return {
-      ok: false,
-      action: "apply",
-      updated: false,
-      blocked: true,
-      requiresForce: true,
-      reason: "auto_update_disabled",
-      mode: "standalone",
-      ...upgradeInfo,
-      ...(mcpRuntime ? { mcpRuntime } : {}),
-      updateInfo: upgradeInfo,
-      upgradeInfo,
-      message:
-        "当前已禁用自动更新（autoUpdate=false）。如确需应用更新，请传入 force=true 调用 action='apply'。",
     };
   }
 

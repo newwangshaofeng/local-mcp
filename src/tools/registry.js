@@ -34,6 +34,17 @@ const AGENT_TOOLS = new Set([
   "agent_notify",
 ]);
 
+// Optional per-tool audit summary hook (e.g. batch_files op counts); never allowed to break the call.
+function auditExtra(tool, args, result) {
+  if (typeof tool?.auditSummary !== "function") return {};
+  try {
+    const extra = tool.auditSummary(args, result);
+    return extra && typeof extra === "object" ? extra : {};
+  } catch {
+    return {};
+  }
+}
+
 function stripControlPinFromSchema(schema) {
   if (!schema || typeof schema !== "object" || !schema.properties?.control_pin) {
     return schema;
@@ -73,6 +84,7 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
     "write_file",
     "edit_file",
     "apply_patch",
+    "batch_files",
     "transfer_file",
     "search_files",
     "run_shell",
@@ -103,7 +115,7 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
     return tool;
   });
 
-  const descriptors = orderedTools.map(({ handler: _handler, ...descriptor }) => descriptor);
+  const descriptors = orderedTools.map(({ handler: _handler, auditSummary: _auditSummary, ...descriptor }) => descriptor);
   const descriptorCache = new Map();
 
   function isToolVisibleOnPlatform(name, platform, allowAgents) {
@@ -219,6 +231,7 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
         authKind: authContext.kind,
         durationMs: Date.now() - started,
         ...(callerId ? { caller: callerId } : {}),
+        ...auditExtra(tool, args, result),
       });
       return result;
     } catch (error) {
@@ -228,6 +241,7 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
         authKind: authContext.kind,
         durationMs: Date.now() - started,
         ...(callerId ? { caller: callerId } : {}),
+        ...auditExtra(tool, args, undefined),
       });
       return errorResult(error);
     }

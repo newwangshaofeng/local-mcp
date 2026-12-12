@@ -5,6 +5,7 @@ import { annotateSessionsWithProjects } from "../session-index.js";
 import { scanAntigravitySessions } from "./antigravity.js";
 import { scanClaudeSessions } from "./claude.js";
 import { scanCodexSessions } from "./codex.js";
+import { scanDroidSessions } from "./droid.js";
 import {
   attachReplyCapabilities,
   getTasksGroupedBySession,
@@ -183,6 +184,7 @@ export function createSnapshotStore({
       ["antigravity", disabledSet.has("antigravity") ? [] : scanAntigravitySessions(homeDir, "")],
       ["codex", disabledSet.has("codex") ? [] : scanCodexSessions(homeDir, "")],
       ["claude", disabledSet.has("claude") ? [] : scanClaudeSessions(homeDir, "")],
+      ["droid", disabledSet.has("droid") ? [] : scanDroidSessions(homeDir, "")],
       ["dsh", disabledSet.has("dsh") ? [] : scanDshSessions(homeDir, "")],
       ["opencode", disabledSet.has("opencode") ? [] : scanOpenCodeSessions(homeDir, "")],
       ["zcode", disabledSet.has("zcode") ? [] : scanZCodeSessions(homeDir, "")],

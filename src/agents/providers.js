@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { ACP_AGENT_CATALOG, detectAcpAgent } from "./acp-registry.js";
 import { createAcpProvider } from "./acp-runner.js";
+import { applyAvailabilityToProbe, evaluateEngineAvailability } from "./availability.js";
 import { isPidAlive, killProcessTree } from "./process-utils.js";
 import {
   createMacQuarantineError,
@@ -98,7 +99,7 @@ export function createDefaultProviders(options = {}) {
   const acpManager = options.acpManager || null;
   for (const def of ACP_AGENT_CATALOG) {
     if (map.has(def.engine)) continue;
-    const isBuiltInCore = def.engine === "kimi" || def.engine === "qwen-code";
+    const isBuiltInCore = def.engine === "kimi" || def.engine === "qwen-code" || def.engine === "droid";
     const detected = isBuiltInCore ? null : detectAcpAgent(def, { env: acpEnv, home });
     if (isBuiltInCore || detected?.acpSupported) {
       map.set(
@@ -108,6 +109,21 @@ export function createDefaultProviders(options = {}) {
           env: acpEnv,
           homeDir: home,
           acpManager,
+          ...(def.engine === "droid"
+            ? {
+                dataDir: path.join(home, ".factory"),
+                preferDiskSessionScanner: true,
+                evaluateAvailability: (baseProbe, { info, env: probeEnv, homeDir: probeHome }) => {
+                  const availability = evaluateEngineAvailability(baseProbe, {
+                    onPath: Boolean(info.onPath),
+                    cliEntry: info.acpBin || "",
+                    home: probeHome,
+                    env: probeEnv,
+                  });
+                  return applyAvailabilityToProbe(baseProbe, availability);
+                },
+              }
+            : {}),
         })
       );
     }

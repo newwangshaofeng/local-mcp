@@ -584,6 +584,46 @@ function readOpenCodeProjectEntries(homeDir) {
   return entries;
 }
 
+export function scanDroidProjects(homeDir = os.homedir()) {
+  const entries = [];
+  const factoryDir = path.join(homeDir, ".factory");
+  const indexPath = path.join(factoryDir, "sessions-index.json");
+  if (existsSync(indexPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(indexPath, "utf8").replace(/^\uFEFF/, ""));
+      const list = Array.isArray(parsed?.entries) ? parsed.entries : [];
+      for (const item of list) {
+        const cwd = String(item?.cwd || "").trim();
+        if (!cwd) continue;
+        const ts = Number(item.mtime || item.settingsMtime || item.createdAt || 0) || 0;
+        entries.push({ path: cwd, updatedAtMs: ts, isSession: true });
+      }
+    } catch {}
+  }
+
+  const settingsPath = path.join(factoryDir, "settings.json");
+  if (existsSync(settingsPath)) {
+    try {
+      const settings = JSON.parse(readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
+      const tf = settings?.trustedFolders;
+      if (Array.isArray(tf)) {
+        for (const item of tf) {
+          const p = typeof item === "string" ? item.trim() : String(item?.path || "").trim();
+          const ts = typeof item === "object" && item?.trustedAt ? Date.parse(item.trustedAt) || 0 : 0;
+          if (p) entries.push({ path: p, updatedAtMs: ts, isSession: false });
+        }
+      } else if (tf && typeof tf === "object") {
+        for (const [rawPath, meta] of Object.entries(tf)) {
+          const p = String(rawPath || "").trim();
+          const ts = meta && typeof meta === "object" && meta.trustedAt ? Date.parse(meta.trustedAt) || 0 : 0;
+          if (p) entries.push({ path: p, updatedAtMs: ts, isSession: false });
+        }
+      }
+    } catch {}
+  }
+  return entries;
+}
+
 function readGeminiProjectEntries(homeDir) {
   const entries = [];
   const tmpRoot = path.join(homeDir, ".gemini", "tmp");
@@ -833,6 +873,14 @@ export function discoverAgentProjects({
   }
   for (const item of readGeminiProjectEntries(homeDir)) {
     addRecord(item.path, { engine: "gemini", source: "gemini_tmp", updatedAtMs: item.updatedAtMs });
+  }
+  for (const item of scanDroidProjects(homeDir)) {
+    addRecord(item.path, {
+      engine: "droid",
+      source: item.isSession ? "droid_session" : "droid_trusted_folder",
+      updatedAtMs: item.updatedAtMs,
+      sessionCountDelta: item.isSession ? 1 : 0,
+    });
   }
   for (const item of readIdeWorkspaceStorageEntries("Antigravity", { homeDir, env })) {
     addRecord(item.path, { engine: "antigravity", source: "antigravity_storage", updatedAtMs: item.updatedAtMs });
@@ -1400,6 +1448,42 @@ export function ensureWorkBuddyProjectRegistered(projectDir, { homeDir = os.home
   }
 }
 
+export function ensureDroidProjectRegistered(projectDir, { homeDir = os.homedir() } = {}) {
+  const resolved = resolveExistingDirectory(projectDir) || (projectDir ? path.resolve(projectDir) : "");
+  if (!resolved) return { updated: false, reason: "empty_path" };
+  const settingsPath = path.join(homeDir, ".factory", "settings.json");
+  if (!existsSync(settingsPath)) return { updated: false, reason: "config_missing" };
+  try {
+    const raw = JSON.parse(readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { updated: false, reason: "invalid_config" };
+    }
+    const targetKey = normalizeProjectPathKey(resolved);
+    if (Array.isArray(raw.trustedFolders)) {
+      const exists = raw.trustedFolders.some((item) => {
+        const p = typeof item === "string" ? item : item?.path || "";
+        return p && normalizeProjectPathKey(p) === targetKey;
+      });
+      if (exists) return { updated: false, alreadyPresent: true, path: resolved };
+      raw.trustedFolders.push(resolved);
+      atomicWriteJsonFile(settingsPath, raw);
+      return { updated: true, path: resolved };
+    }
+    const tf = raw.trustedFolders && typeof raw.trustedFolders === "object" ? { ...raw.trustedFolders } : {};
+    for (const existingPath of Object.keys(tf)) {
+      if (normalizeProjectPathKey(existingPath) === targetKey) {
+        return { updated: false, alreadyPresent: true, path: resolved };
+      }
+    }
+    tf[resolved] = { trustedAt: new Date().toISOString() };
+    raw.trustedFolders = tf;
+    atomicWriteJsonFile(settingsPath, raw);
+    return { updated: true, path: resolved };
+  } catch {
+    return { updated: false, reason: "read_or_write_error" };
+  }
+}
+
 export function ensureGeminiProjectRegistered(projectDir, { homeDir = os.homedir() } = {}) {
   const resolved = resolveExistingDirectory(projectDir) || (projectDir ? path.resolve(projectDir) : "");
   if (!resolved) return { updated: false, reason: "empty_path" };
@@ -1609,6 +1693,7 @@ export async function createOrRegisterAgentProject({
     "antigravity",
     "codex",
     "claude",
+    "droid",
     "dsh",
     "workbuddy",
     "gemini",
@@ -1628,6 +1713,7 @@ export async function createOrRegisterAgentProject({
           reqList.map((item) => {
             if (item === "ag") return "antigravity";
             if (item === "codebuddy" || item === "cbc") return "workbuddy";
+            if (item === "factory-droid" || item === "factory") return "droid";
             return item;
           })
         )
@@ -1682,6 +1768,20 @@ export async function createOrRegisterAgentProject({
         registeredEngines.push({ engine: "claude", ...claudeRes, method: "claude_json" });
       } else {
         skippedEngines.push({ engine: "claude", reason: claudeRes.reason || "config_missing" });
+      }
+      continue;
+    }
+
+    if (engine === "droid") {
+      const droidRes = ensureDroidProjectRegistered(targetDir, { homeDir });
+      if (droidRes.updated || droidRes.alreadyPresent) {
+        recordedEngineNames.push("droid");
+        registeredEngines.push({ engine: "droid", ...droidRes, method: "factory_settings" });
+      } else if (!wantsAll && (existsSync(path.join(homeDir, ".factory")) || providers?.get?.("droid")?.probe?.()?.installed)) {
+        recordedEngineNames.push("droid");
+        registeredEngines.push({ engine: "droid", updated: true, method: "localmcp_registry" });
+      } else {
+        skippedEngines.push({ engine: "droid", reason: droidRes.reason || "config_missing" });
       }
       continue;
     }

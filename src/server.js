@@ -253,7 +253,21 @@ function handleLocalAdmin(req, res, url) {
     });
     res.write(`data: ${JSON.stringify({ type: "connected", time: new Date().toISOString() })}\n\n`);
     audit.addSseClient(res);
-    req.on("close", () => audit.removeSseClient(res));
+    const onHubEvent = (ev) => {
+      if (!ev || ev.type === "task_output_chunk" || ev.type === "acp_update") return;
+      try {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ type: "task_event", event: ev, time: new Date().toISOString() })}\n\n`);
+        }
+      } catch {
+        agentHub.events?.off?.("change", onHubEvent);
+      }
+    };
+    agentHub.events?.on?.("change", onHubEvent);
+    req.on("close", () => {
+      audit.removeSseClient(res);
+      agentHub.events?.off?.("change", onHubEvent);
+    });
     return true;
   }
 

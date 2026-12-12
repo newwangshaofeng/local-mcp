@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { createAntigravityAdapter } from "../../src/agents/providers/antigravity.js";
+import { evaluateEngineAvailability, inspectDroidAuth, ISSUE_CODES } from "../../src/agents/availability.js";
+import { discoverDroidCatalog, parseDroidHelpModels } from "../../src/agents/model-catalog.js";
 import * as providersEntry from "../../src/agents/providers.js";
 import {
   commonBinDirs,
@@ -127,7 +129,7 @@ test("providers.js export completeness contract", () => {
 
   const map = providersEntry.createDefaultProviders({ homeDir: os.tmpdir(), env: {} });
   assert.ok(map instanceof Map);
-  for (const engine of ["antigravity", "codex", "claude", "gemini", "opencode", "dsh", "workbuddy", "zcode", "cursor", "windsurf", "kimi", "qwen-code"]) {
+  for (const engine of ["antigravity", "codex", "claude", "gemini", "opencode", "dsh", "workbuddy", "zcode", "cursor", "windsurf", "kimi", "qwen-code", "droid"]) {
     assert.ok(map.has(engine), `default providers should contain ${engine}`);
   }
 });
@@ -580,4 +582,94 @@ test("Antigravity cancel calls CancelCascadeInvocation via Connect-RPC, falls ba
   assert.deepEqual(res4, { processKilled: false, remoteStopSupported: false });
   assert.equal(rpcCalls.length, 0);
   assert.equal(agentApiCalls.length, 0);
+});
+
+test("Factory Droid auth inspection, availability evaluation, and model catalog parsing", async (t) => {
+  const home = await makeTempDir(t);
+  const factoryDir = path.join(home, ".factory");
+
+  // 1. Unauthenticated by default
+  assert.deepEqual(inspectDroidAuth({ home, env: {} }), { loggedIn: false, reason: "no_credentials" });
+  const unauthAvail = evaluateEngineAvailability(
+    { engine: "droid", installed: true, available: true, transport: "acp", executable: "/usr/local/bin/droid" },
+    { home, env: {}, onPath: true }
+  );
+  assert.equal(unauthAvail.issue, ISSUE_CODES.NOT_LOGGED_IN);
+  assert.match(unauthAvail.nextStep, /FACTORY_API_KEY/);
+
+  // 2. Env FACTORY_API_KEY
+  assert.deepEqual(inspectDroidAuth({ home, env: { FACTORY_API_KEY: "fk-secret" } }), {
+    loggedIn: true,
+    reason: "env_api_key",
+  });
+
+  // 3. auth.v2.file
+  await mkdir(factoryDir, { recursive: true });
+  await writeFile(path.join(factoryDir, "auth.v2.file"), "encrypted-token", "utf8");
+  assert.deepEqual(inspectDroidAuth({ home, env: {} }), { loggedIn: true, reason: "auth_file" });
+
+  // 4. Not on PATH warning when authenticated
+  const notOnPathAvail = evaluateEngineAvailability(
+    { engine: "droid", installed: true, available: true, transport: "acp", executable: path.join(home, "bin", "droid") },
+    { home, env: {}, onPath: false }
+  );
+  assert.equal(notOnPathAvail.issue, ISSUE_CODES.NOT_ON_PATH);
+
+  // 5. BYOK custom model fallback when auth files removed
+  await rm(path.join(factoryDir, "auth.v2.file"), { force: true });
+  await writeFile(
+    path.join(factoryDir, "settings.json"),
+    JSON.stringify({
+      sessionDefaultSettings: {
+        model: "custom:glm-5.3-flash",
+        reasoningEffort: "max",
+      },
+      customModels: [
+        {
+          id: "custom:glm-5.3-flash",
+          model: "glm-5.3-flash",
+          displayName: "GLM 5.3 Flash",
+          apiKey: "sk-byok-123",
+          reasoningEffort: "high",
+        },
+      ],
+    }),
+    "utf8"
+  );
+  assert.deepEqual(inspectDroidAuth({ home, env: {} }), { loggedIn: true, reason: "byok_custom_model" });
+
+  // 6. parseDroidHelpModels + discoverDroidCatalog
+  const helpSample = [
+    "Available Models:",
+    "  auto                         Auto Model",
+    "  claude-opus-5-5              Opus 5.5 (default)",
+    "  gpt-5.4                      GPT-5.4",
+    "",
+    "Custom Models:",
+    "  custom:glm-5.3-flash         glm-5.3-flash",
+    "",
+    "Model details:",
+    "  - Auto Model: supports reasoning: No; supported: [none]; default: none",
+    "  - Opus 5.5: supports reasoning: Yes; supported: [low, medium, high, xhigh, max]; default: medium",
+    "  - GPT-5.4: supports reasoning: Yes; supported: [low, medium, high, xhigh]; default: medium",
+  ].join("\n");
+
+  const parsed = parseDroidHelpModels(helpSample);
+  assert.equal(parsed.defaultModel, "claude-opus-5-5");
+  assert.equal(parsed.models.length, 4);
+  const opus = parsed.models.find((m) => m.id === "claude-opus-5-5");
+  assert.equal(opus?.label, "Opus 5.5");
+  assert.deepEqual(opus?.efforts, ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(opus?.defaultEffort, "medium");
+  const autoModel = parsed.models.find((m) => m.id === "auto");
+  assert.deepEqual(autoModel?.efforts, []);
+
+  const catalog = discoverDroidCatalog(home, { installed: true, cliInstalled: true, acpSupported: true }, parsed);
+  assert.equal(catalog.engine, "droid");
+  assert.equal(catalog.defaultModel, "custom:glm-5.3-flash");
+  assert.equal(catalog.defaultEffort, "max");
+  assert.equal(catalog.supportsEffort, true);
+  assert.ok(catalog.models.some((m) => m.id === "custom:glm-5.3-flash" && m.label === "GLM 5.3 Flash"));
+  assert.ok(catalog.models.some((m) => m.id === "claude-opus-5-5"));
+  assert.ok(catalog.efforts.includes("xhigh"));
 });

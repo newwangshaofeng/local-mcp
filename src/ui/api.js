@@ -40,6 +40,7 @@ import { createSessionController } from "./sessions.js";
 import { DEFAULT_DETAIL_PAGE_LIMIT } from "./sessions/io-cache.js";
 import { createShellManager } from "./shell-manager.js";
 import { createUiStaticAssets, UI_STATIC_ASSET_DEFS } from "./static-assets.js";
+import { createTaskBoardService } from "./task-board.js";
 import { parseSessionFilterValues } from "./ui-db.js";
 
 const UI_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -274,6 +275,7 @@ export function createUiRouter({
   const loginFailures = new Map();
   const sseClients = new Map();
   const sessionCtl = createSessionController({ config, agentHub, homeDir, dbPath });
+  const taskBoard = createTaskBoardService({ agentHub, config });
   const sessionStream = createSessionStreamManager({ sessionCtl });
   const shellMgr = createShellManager({ config });
   const imgCache = createImagePreviewCache({ homeDir, cacheDir: imgCacheDir });
@@ -1073,6 +1075,118 @@ export function createUiRouter({
       const skills = listEnabledSkills();
       sendJson(res, 200, { ok: true, count: skills.length, skills }, SECURITY_HEADERS);
       return true;
+    }
+
+    // 2b. Task Board endpoints
+    if (req.method === "GET" && pathname === "/api/ui/tasks") {
+      try {
+        const result = taskBoard.listTasks({
+          engine: url.searchParams.get("engine") || "",
+          status: url.searchParams.get("status") || "",
+          project: url.searchParams.get("project") || "",
+          q: url.searchParams.get("q") || "",
+          completedLimit: Number(url.searchParams.get("completedLimit") || 20) || 20,
+          failedLimit: Number(url.searchParams.get("failedLimit") || 20) || 20,
+        });
+        sendJson(res, 200, result, SECURITY_HEADERS);
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: err?.message || "Failed to load tasks" }, SECURITY_HEADERS);
+      }
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/ui/tasks/dispatch") {
+      try {
+        if (!config.getCapabilities().agents) {
+          sendJson(res, 403, { ok: false, error: "Agent dispatch is disabled in LocalMCP permissions." }, SECURITY_HEADERS);
+          return true;
+        }
+        const body = await readJsonBody(req, 512 * 1024);
+        const prompt = String(body.prompt || "").trim();
+        if (!prompt) {
+          sendJson(res, 400, { ok: false, error: "prompt is required" }, SECURITY_HEADERS);
+          return true;
+        }
+        const resDispatch = await agentHub.dispatchTask({
+          engine: String(body.engine || "auto").trim(),
+          prompt,
+          ...(body.title ? { title: String(body.title).trim().slice(0, 120) } : {}),
+          ...(body.project ? { project: String(body.project).trim() } : {}),
+          ...(body.cwd ? { cwd: String(body.cwd).trim() } : {}),
+          ...(body.model ? { model: String(body.model).trim() } : {}),
+          ...(body.effort ? { effort: String(body.effort).trim() } : {}),
+          ...(body.mode ? { mode: String(body.mode).trim() } : {}),
+          new_session: body.newSession !== false,
+          from_agent: String(body.fromAgent || "desktop-ui").trim() || "desktop-ui",
+        });
+        await audit.record({
+          tool: "ui_task_dispatch",
+          engine: resDispatch?.task?.engine || body.engine || "auto",
+          taskId: resDispatch?.task?.taskId || "",
+          ok: true,
+          authKind: "ui-session",
+        });
+        sendJson(res, 200, resDispatch, SECURITY_HEADERS);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err?.message || "Task dispatch failed" }, SECURITY_HEADERS);
+      }
+      return true;
+    }
+
+    const taskDetailMatch = pathname.match(/^\/api\/ui\/tasks\/(tsk_[a-f0-9]{16})(?:\/(cancel|permission))?$/);
+    if (taskDetailMatch) {
+      const taskId = taskDetailMatch[1];
+      const subAction = taskDetailMatch[2] || "";
+
+      if (req.method === "GET" && !subAction) {
+        try {
+          const detail = await taskBoard.getTaskDetail(taskId, {
+            outputCursor: url.searchParams.get("outputCursor"),
+            maxChars: Number(url.searchParams.get("maxChars") || 16000) || 16000,
+            refresh: url.searchParams.get("refresh") === "1",
+          });
+          if (!detail) {
+            sendJson(res, 404, { ok: false, error: "Task not found" }, SECURITY_HEADERS);
+            return true;
+          }
+          sendJson(res, 200, detail, SECURITY_HEADERS);
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err?.message || "Failed to load task detail" }, SECURITY_HEADERS);
+        }
+        return true;
+      }
+
+      if (req.method === "POST" && subAction === "cancel") {
+        try {
+          const body = await readJsonBody(req);
+          const result = await taskBoard.cancelTask(taskId, {
+            message: String(body.message || "Cancelled from Task Board").trim(),
+          });
+          await audit.record({ tool: "ui_task_cancel", taskId, ok: true, authKind: "ui-session" });
+          sendJson(res, 200, result, SECURITY_HEADERS);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err?.message || "Failed to cancel task" }, SECURITY_HEADERS);
+        }
+        return true;
+      }
+
+      if (req.method === "POST" && subAction === "permission") {
+        try {
+          const body = await readJsonBody(req);
+          const result = await taskBoard.respondPermission(taskId, {
+            requestId: String(body.requestId || ""),
+            optionId: String(body.optionId || ""),
+            allow: typeof body.allow === "boolean" ? body.allow : undefined,
+            cancelled: Boolean(body.cancelled),
+            message: String(body.message || ""),
+          });
+          await audit.record({ tool: "ui_task_permission", taskId, ok: true, authKind: "ui-session" });
+          sendJson(res, 200, result, SECURITY_HEADERS);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err?.message || "Failed to respond to permission" }, SECURITY_HEADERS);
+        }
+        return true;
+      }
     }
 
     // 3. Workspace files preview, edit, download & git diff

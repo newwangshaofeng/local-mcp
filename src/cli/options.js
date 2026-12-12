@@ -81,11 +81,6 @@ export function helpText(t) {
       "作者: Tong Li (QuietPhoenix) · https://www.quietphoenix.top · https://github.com/ssesweb",
       "作者: Tong Li (QuietPhoenix) · https://www.quietphoenix.top · https://github.com/ssesweb"
     ),
-    "  " + t(
-      "Contact (custom dev / opportunities): QQ Group 801123215 · WeChat Quiet_Phoenix · Email tongfeng5861#foxmail.com (# -> @)",
-      "联系与合作（定制开发 / 技术交流 / 团队机会）: QQ 群 801123215 · 微信 Quiet_Phoenix · 邮箱 tongfeng5861#foxmail.com（# 换 @）",
-      "お問い合わせ（受託開発・技術交流・採用）: QQ 801123215 · WeChat Quiet_Phoenix · Email tongfeng5861#foxmail.com (# -> @)"
-    ),
   ].join("\n");
 }
 

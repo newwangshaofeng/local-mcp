@@ -21,6 +21,7 @@ import {
   scanAntigravitySessions,
   scanClaudeSessions,
   scanCodexSessions,
+  scanDroidSessions,
   scanDshSessions,
   scanGeminiSessions,
   scanOpenCodeSessions,
@@ -57,6 +58,9 @@ const ENGINE_ALIASES = new Map([
   ["qwen-code", "qwen-code"],
   ["qwen_code", "qwen-code"],
   ["qwen", "qwen-code"],
+  ["droid", "droid"],
+  ["factory-droid", "droid"],
+  ["factory", "droid"],
   ["auggie", "auggie"],
   ["cline", "cline"],
   ["github-copilot-cli", "github-copilot-cli"],
@@ -753,6 +757,7 @@ export class AgentHub {
       const scannerByEngine = [
         ["codex", scanCodexSessions],
         ["claude", scanClaudeSessions],
+        ["droid", scanDroidSessions],
         ["dsh", scanDshSessions],
         ["opencode", scanOpenCodeSessions],
         ["zcode", scanZCodeSessions],
@@ -762,7 +767,7 @@ export class AgentHub {
       for (const [engName, scanner] of scannerByEngine) {
         if (!wantEngine(engName)) continue;
         const provider = this.providers.get(engName);
-        if (typeof provider?.listSessions === "function") {
+        if (typeof provider?.listSessions === "function" && !provider.preferDiskSessionScanner) {
           const customSessions = provider.listSessions({ limit: maxLimit }) || [];
           const meta = pushMetaFor(engName);
           for (const item of customSessions) {
@@ -1590,6 +1595,13 @@ export class AgentHub {
           statusMessage: message,
           error: { code: -32000, message },
         });
+        this.emitChange({
+          type: "task_updated",
+          taskId: task.taskId,
+          engine: task.engine,
+          sessionId: task.sessionId || "",
+          status: "failed",
+        });
         throw err;
       }
     }
@@ -1757,6 +1769,13 @@ export class AgentHub {
       if (task.targetAgent) {
         this.store.setAgentStatus(task.targetAgent, "idle");
       }
+      this.emitChange({
+        type: "task_updated",
+        taskId: task.taskId,
+        engine: task.engine,
+        sessionId: task.sessionId || "",
+        status: task.status,
+      });
       await this.audit({ tool: "agent_result", action: "cancel", taskId: task.taskId, status: task.status });
       return this._withPiggyback(
         {
@@ -1802,6 +1821,13 @@ export class AgentHub {
       if (TERMINAL_TASK_STATUSES.has(task.status) && task.targetAgent) {
         this.store.setAgentStatus(task.targetAgent, "idle");
       }
+      this.emitChange({
+        type: "task_updated",
+        taskId: task.taskId,
+        engine: task.engine,
+        sessionId: task.sessionId || "",
+        status: task.status,
+      });
       if (task.fromAgent && task.fromAgent !== resolvedFromAgent) {
         const rawInboxText = result_text || message || task.statusMessage || "";
         const inboxText = rawInboxText.length > 1000 ? `${rawInboxText.slice(0, 980)}... (truncated)` : rawInboxText;

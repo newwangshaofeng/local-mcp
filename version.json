@@ -1,7 +1,7 @@
 {
   "version": "0.2.7",
   "releasedAt": "2026-12-11",
-  "releasePage": "https://github.com/ssesweb/local-mcp/releases/latest",
+  "releasePage": "https://github.com/newwangshaofeng/local-mcp/releases/latest",
   "notes": [
     "远程工作台与代码编辑全面升级：新增 5 档响应式架构、SQLite 持久索引与回合自动折叠、文件头魔数嗅探与行号/实时语法高亮/自动缩进编辑器、聊天框疑似密钥本地安全写入 .env，以及设备门户与 /remote/chat 零重定向路由",
     "多智能体与实时操控增强：接入标准 ACP Client 适配层与共享分钟级额度分层圆环，新增仿 DSH 底部运行态状态条、单槽急停按钮与远程取消，修复 Antigravity 运行态误判与模型思考档位双向同步，并支持 Codex 自定义 Provider 凭证",
@@ -29,10 +29,10 @@
     ]
   },
   "downloads": {
-    "winSetup": "https://github.com/ssesweb/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-win-x64.msi",
-    "winPortable": "https://github.com/ssesweb/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-win-x64-portable.zip",
-    "macZip": "https://github.com/ssesweb/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-mac-arm64.zip",
-    "macDmg": "https://github.com/ssesweb/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-mac-arm64.dmg",
-    "checksums": "https://github.com/ssesweb/local-mcp/releases/download/v0.2.7/SHA256SUMS.txt"
+    "winSetup": "https://github.com/newwangshaofeng/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-win-x64.msi",
+    "winPortable": "https://github.com/newwangshaofeng/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-win-x64-portable.zip",
+    "macZip": "https://github.com/newwangshaofeng/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-mac-arm64.zip",
+    "macDmg": "https://github.com/newwangshaofeng/local-mcp/releases/download/v0.2.7/LocalMCP-0.2.7-mac-arm64.dmg",
+    "checksums": "https://github.com/newwangshaofeng/local-mcp/releases/download/v0.2.7/SHA256SUMS.txt"
   }
 }

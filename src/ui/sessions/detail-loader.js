@@ -22,7 +22,7 @@ import {
   sliceTurnsPageInMemory,
 } from "./io-cache.js";
 
-const JSONL_TAIL_ENGINES = new Set(["antigravity", "codex", "claude"]);
+const JSONL_TAIL_ENGINES = new Set(["antigravity", "codex", "claude", "droid"]);
 const MAX_TAIL_ANCHOR_SESSIONS = 200;
 
 function isFallbackSessionTitle(title) {

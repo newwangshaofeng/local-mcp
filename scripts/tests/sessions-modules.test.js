@@ -27,6 +27,7 @@ import {
 import { loadAntigravitySessionDetail, scanAntigravitySessions } from "../../src/ui/sessions/antigravity.js";
 import { loadCodexSessionDetail, scanCodexSessions } from "../../src/ui/sessions/codex.js";
 import { loadClaudeSessionDetail, scanClaudeSessions } from "../../src/ui/sessions/claude.js";
+import { loadDroidSessionDetail, scanDroidSessionIds, scanDroidSessions } from "../../src/ui/sessions/droid.js";
 import { loadOpenCodeSessionDetail, scanOpenCodeSessions } from "../../src/ui/sessions/opencode.js";
 import { loadGeminiSessionDetail, scanGeminiSessions } from "../../src/ui/sessions/gemini.js";
 import { scanWorkBuddySessions } from "../../src/ui/sessions/workbuddy.js";
@@ -49,6 +50,7 @@ test("sessions.js export completeness contract", () => {
     "scanAntigravitySessions",
     "scanCodexSessions",
     "scanClaudeSessions",
+    "scanDroidSessions",
     "scanDshSessions",
     "scanOpenCodeSessions",
     "scanWorkBuddySessions",
@@ -1287,4 +1289,210 @@ test("turn-folding, opencode, and zcode preserve truncation metadata and partial
   const ocDetail = loadOpenCodeSessionDetail(home, sid, { cwd: home });
   assert.equal(ocDetail.parseWarnings, 1);
   assert.ok(ocDetail.timeline.some((item) => item.kind === "user" && item.text === "hello opencode"));
+});
+
+test("Droid session scanner, detail loader, todo_state, Execute output cleanup, settings usage, and project discovery", async (t) => {
+  const { ensureDroidProjectRegistered, scanDroidProjects } = await import("../../src/agents/projects.js");
+  clearSummaryCache();
+  const home = await realpath(await makeTempDir(t));
+  const repoDir = path.join(home, "workspace", "droid-demo");
+  await mkdir(repoDir, { recursive: true });
+
+  const sid = "11223344-5566-4777-8888-99aabbccddee";
+  const factoryDir = path.join(home, ".factory");
+  const sessDir = path.join(factoryDir, "sessions", "-droid-demo");
+  await mkdir(sessDir, { recursive: true });
+
+  const nowMs = Date.now();
+  await writeFile(
+    path.join(factoryDir, "sessions-index.json"),
+    JSON.stringify({
+      version: 6,
+      entries: [
+        {
+          sessionId: sid,
+          title: "Fix auth redirect bug",
+          cwd: repoDir,
+          createdAt: nowMs - 60_000,
+          mtime: nowMs - 1_000,
+          messagesCount: 6,
+        },
+      ],
+    }),
+    "utf8"
+  );
+
+  const jsonlPath = path.join(sessDir, `${sid}.jsonl`);
+  await writeFile(
+    jsonlPath,
+    [
+      JSON.stringify({
+        type: "session_start",
+        id: sid,
+        title: "Fix auth redirect bug",
+        isSessionTitleManuallySet: true,
+        cwd: repoDir,
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "ctx-1",
+        timestamp: "2026-12-12T01:00:00.000Z",
+        message: { role: "user", visibility: "llm_only", content: [{ type: "text", text: "injected system context" }] },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "hook-1",
+        timestamp: "2026-12-12T01:00:00.500Z",
+        message: { role: "user", visibility: "user_only", hookEventName: "SessionStart", content: [] },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "u-1",
+        timestamp: "2026-12-12T01:00:01.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Check failing tests and patch login.js" }] },
+      }),
+      JSON.stringify({
+        type: "todo_state",
+        id: "todo-1",
+        timestamp: "2026-12-12T01:00:02.000Z",
+        todos: { todos: "1. [completed] Inspect login.js\n2. [in_progress] Run test suite" },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "a-1",
+        timestamp: "2026-12-12T01:00:03.000Z",
+        message: {
+          role: "assistant",
+          modelId: "claude-opus-5-5",
+          reasoningEffort: "high",
+          content: [
+            { type: "thinking", thinking: "Need to run npm test to see failure details." },
+            { type: "tool_use", id: "call_exec_1", name: "Execute", input: { command: "npm test" } },
+            { type: "tool_use", id: "call_create_1", name: "Create", input: { file_path: path.join(repoDir, "login.js"), content: "export const ok = true;\n" } },
+            { type: "tool_use", id: "call_fetch_1", name: "FetchUrl", input: { url: "https://example.com/docs" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "u-2",
+        timestamp: "2026-12-12T01:00:04.000Z",
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "call_exec_1", is_error: false, content: "all 4 tests passed\n[Process exited with code 0]" },
+            { type: "tool_result", tool_use_id: "call_create_1", is_error: false, content: "created" },
+            { type: "tool_result", tool_use_id: "call_fetch_1", is_error: false, content: "docs ok" },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "a-2",
+        timestamp: "2026-12-12T01:00:05.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Patched login.js and verified tests pass." }],
+        },
+      }),
+      JSON.stringify({
+        type: "agent_turn_outcome",
+        turnId: "turn-1",
+        reason: "completed",
+        resultKind: "text",
+      }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  await writeFile(
+    path.join(sessDir, `${sid}.settings.json`),
+    JSON.stringify({
+      model: "custom:glm-5.3-flash",
+      reasoningEffort: "max",
+      tokenUsage: { inputTokens: 12000, outputTokens: 850, cacheReadTokens: 3000, cacheCreationTokens: 500 },
+      lastCallTokenUsage: { inputTokens: 1500, outputTokens: 200, cacheReadTokens: 8000, cacheCreationTokens: 0 },
+    }),
+    "utf8"
+  );
+
+  await writeFile(
+    path.join(factoryDir, "settings.json"),
+    JSON.stringify({ trustedFolders: {} }),
+    "utf8"
+  );
+
+  // 1. scanDroidSessions & scanDroidSessionIds
+  const scanned = scanDroidSessions(home);
+  assert.equal(scanned.length, 1);
+  assert.equal(scanned[0].id, `droid:${sid}`);
+  assert.equal(scanned[0].engine, "droid");
+  assert.equal(scanned[0].title, "Fix auth redirect bug");
+  assert.equal(scanned[0].cwd, repoDir);
+  assert.equal(scanned[0].status, "ready");
+  assert.equal(scanned[0].transport, "acp");
+  assert.equal(scanned[0].acpSupported, true);
+  assert.equal(scanned[0]._logTerminalDone, true);
+  assert.equal(scanned[0].usage?.model, "claude-opus-5-5");
+  assert.equal(scanned[0].usage?.contextTokens, 9500);
+  assert.equal(scanned[0].usage?.outputTokens, 850);
+
+  // Also verify .settings.json model fallback when jsonl has no modelId
+  const sid2 = "22334455-6677-4888-9999-aabbccddeeff";
+  await writeFile(
+    path.join(sessDir, `${sid2}.jsonl`),
+    [
+      JSON.stringify({ type: "session_start", id: sid2, title: "New Session", cwd: repoDir }),
+      JSON.stringify({ type: "message", id: "u2", message: { role: "user", content: [{ type: "text", text: "Hello settings fallback" }] } }),
+      JSON.stringify({ type: "message", id: "a2", message: { role: "assistant", content: [{ type: "text", text: "Hi there" }] } }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  await writeFile(
+    path.join(sessDir, `${sid2}.settings.json`),
+    JSON.stringify({ model: "custom:glm-5.3-flash", tokenUsage: { inputTokens: 1000, outputTokens: 200 } }),
+    "utf8"
+  );
+  clearSummaryCache();
+  const scannedAll = scanDroidSessions(home);
+  const s2 = scannedAll.find((x) => x.sessionId === sid2);
+  assert.ok(s2);
+  assert.equal(s2.title, "Hello settings fallback");
+  assert.equal(s2.usage?.model, "custom:glm-5.3-flash");
+  assert.equal(s2.usage?.contextTokens, 1000);
+
+  const ids = scanDroidSessionIds(home, 20);
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0].engine, "droid");
+  assert.equal(sessionsEntry.scanSessionIdsByEngine("droid", home).length, 2);
+
+  // 2. loadDroidSessionDetail parses thinking, tool_use/tool_result (Execute/Create/FetchUrl), todo_state, and strips llm_only/hook messages
+  const detail = loadDroidSessionDetail(home, sid);
+  assert.ok(detail);
+  assert.equal(detail.usage?.model, "claude-opus-5-5");
+  const users = detail.timeline.filter((x) => x.kind === "user");
+  assert.equal(users.length, 1);
+  assert.equal(users[0].text, "Check failing tests and patch login.js");
+  const pg = detail.timeline.find((x) => x.kind === "process_group");
+  assert.ok(pg);
+  assert.ok(pg.steps.some((s) => s.stepKind === "thinking" && /npm test/.test(s.text)));
+  const planStep = pg.steps.find((s) => s.variant === "todo");
+  assert.ok(planStep, "todo_state must be parsed as todo step");
+  const execStep = pg.steps.find((s) => s.variant === "bash");
+  assert.ok(execStep, "Execute tool must normalize to bash variant");
+  assert.equal(execStep.outputPreview, "all 4 tests passed");
+  assert.equal(execStep.exitCode, 0);
+  assert.ok(pg.steps.some((s) => s.variant === "write"), "Create tool must normalize to write variant");
+  assert.ok(pg.steps.some((s) => s.variant === "web" && s.canonicalName === "web_fetch"), "FetchUrl must normalize to web_fetch");
+  const reply = detail.timeline.find((x) => x.kind === "assistant");
+  assert.equal(reply?.text, "Patched login.js and verified tests pass.");
+
+  // 3. scanDroidProjects & ensureDroidProjectRegistered
+  const regRes = ensureDroidProjectRegistered(repoDir, { homeDir: home });
+  assert.equal(regRes.updated, true);
+  const regAgain = ensureDroidProjectRegistered(repoDir, { homeDir: home });
+  assert.equal(regAgain.alreadyPresent, true);
+  const projEntries = scanDroidProjects(home);
+  assert.ok(projEntries.some((p) => p.path === repoDir && p.isSession === true));
+  assert.ok(projEntries.some((p) => p.path === repoDir && p.isSession === false));
 });

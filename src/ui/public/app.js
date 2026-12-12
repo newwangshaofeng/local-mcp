@@ -3183,7 +3183,7 @@ function buildSseStreamUrl() {
   return suffix ? `/api/ui/stream?${suffix}` : "/api/ui/stream";
 }
 
-const STOP_SUPPORTED_ENGINES = new Set(["antigravity", "dsh", "codex", "claude", "opencode", "zcode", "gemini"]);
+const STOP_SUPPORTED_ENGINES = new Set(["antigravity", "dsh", "codex", "claude", "droid", "opencode", "zcode", "gemini"]);
 
 function applyOptimisticSendState(sid, promptText = "", sendData = null) {
   const cur = state.activeDetail;
@@ -3478,6 +3478,7 @@ function getEngineFilterItems() {
     "antigravity",
     "codex",
     "claude",
+    "droid",
     "dsh",
     "zcode",
     "opencode",
@@ -7239,7 +7240,7 @@ function render() {
                   )
                 : "",
             ].filter(Boolean);
-            return `<a class="brand-code" href="${esc(info?.releaseUrl || "https://github.com/ssesweb/local-mcp/releases/latest")}" target="_blank" rel="noopener noreferrer" title="${esc(tipParts.join("\n"))}" style="color:var(--gold,#dfb053);text-decoration:none;">· v${esc(info?.latestVersion || "")} (${esc(stLabel)})</a>`;
+            return `<a class="brand-code" href="${esc(info?.releaseUrl || "https://github.com/newwangshaofeng/local-mcp/releases/latest")}" target="_blank" rel="noopener noreferrer" title="${esc(tipParts.join("\n"))}" style="color:var(--gold,#dfb053);text-decoration:none;">· v${esc(info?.latestVersion || "")} (${esc(stLabel)})</a>`;
           })()}
         </div>
         <div class="topbar-actions">

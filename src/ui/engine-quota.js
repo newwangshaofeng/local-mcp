@@ -2025,7 +2025,7 @@ export function createQuotaService({
       });
     }
 
-    const enginesOrder = ["antigravity", "codex", "claude", "dsh", "zcode", "opencode", "workbuddy", "gemini"];
+    const enginesOrder = ["antigravity", "codex", "claude", "droid", "dsh", "zcode", "opencode", "workbuddy", "gemini"];
     const seenEngines = new Set(enginesOrder);
     for (const eng of usageSummaryMap.keys()) {
       if (!seenEngines.has(eng)) {

@@ -15,14 +15,14 @@ const UPDATE_STATES = Object.freeze([
   "error",
 ]);
 
+// Manual-only updates: the background download / auto-apply policy has been removed.
 const UPDATE_POLICIES = Object.freeze([
-  "auto_hot_notify_restart",
   "notify_only",
   "disabled",
 ]);
 
-const DEFAULT_UPDATE_POLICY = "auto_hot_notify_restart";
-const DEFAULT_RELEASE_URL = "https://github.com/ssesweb/local-mcp/releases/latest";
+const DEFAULT_UPDATE_POLICY = "notify_only";
+const DEFAULT_RELEASE_URL = "https://github.com/newwangshaofeng/local-mcp/releases/latest";
 const MAX_HIGHLIGHTS = 3;
 const MAX_SUMMARY_CHARS = 140;
 const MAX_HIGHLIGHT_CHARS = 160;
@@ -103,14 +103,13 @@ function normalizeUpdatePolicy(policy, autoUpdateFallback = undefined) {
   if (UPDATE_POLICIES.includes(raw)) {
     return raw;
   }
-  if (typeof autoUpdateFallback === "boolean") {
-    return autoUpdateFallback ? "auto_hot_notify_restart" : "notify_only";
-  }
+  // Legacy "auto_hot_notify_restart" and legacy autoUpdate booleans all map to manual updates.
+  void autoUpdateFallback;
   return DEFAULT_UPDATE_POLICY;
 }
 
-function isAutoUpdateEnabledForPolicy(policy) {
-  return normalizeUpdatePolicy(policy) === "auto_hot_notify_restart";
+function isAutoUpdateEnabledForPolicy() {
+  return false;
 }
 
 function resolveArtifactDir({ artifactDir = "", dataDir = "" } = {}) {

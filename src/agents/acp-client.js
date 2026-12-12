@@ -468,6 +468,7 @@ export class AcpClient extends EventEmitter {
     promptTimeoutMs = 0,
     onUpdate = null,
     onPermissionRequest = null,
+    onElicitationRequest = null,
     onLog = null,
   } = {}) {
     super();
@@ -490,6 +491,7 @@ export class AcpClient extends EventEmitter {
     this._explicitCapabilities = clientCapabilities;
     this.onUpdate = typeof onUpdate === "function" ? onUpdate : null;
     this.onPermissionRequest = typeof onPermissionRequest === "function" ? onPermissionRequest : null;
+    this.onElicitationRequest = typeof onElicitationRequest === "function" ? onElicitationRequest : null;
     this.onLog = typeof onLog === "function" ? onLog : null;
 
     this.child = null;
@@ -842,6 +844,11 @@ export class AcpClient extends EventEmitter {
         this._sendResponse(id, result);
         return;
       }
+      if (method === "elicitation/create") {
+        const result = await this._handleElicitationCreate(params);
+        this._sendResponse(id, result);
+        return;
+      }
       if (method === "fs/read_text_file") {
         const result = await this._handleReadTextFile(params);
         this._sendResponse(id, result);
@@ -882,6 +889,14 @@ export class AcpClient extends EventEmitter {
       const code = err instanceof AcpClientError ? err.code : ACP_ERROR_CODES.INTERNAL_ERROR;
       this._sendErrorResponse(id, code, err?.message || "Client request failed", err?.data);
     }
+  }
+
+  async _handleElicitationCreate(params) {
+    if (this.onElicitationRequest) {
+      const res = await this.onElicitationRequest(params || {});
+      if (res && typeof res === "object") return res;
+    }
+    return { action: "cancel" };
   }
 
   async _handlePermissionRequest(rpcId, params) {

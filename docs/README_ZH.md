@@ -7,13 +7,13 @@
 <p>免登录加密穿透 · 多引擎跨会话编排 · 五档自适应 /ui 远程工作台 · Everything / Spotlight 毫秒检索 · Cua 无焦点操控</p>
 
 <p>
-  <a href="https://github.com/ssesweb/local-mcp/releases/latest"><img src="badges/version.svg" alt="version" /></a>
+  <a href="https://github.com/newwangshaofeng/local-mcp/releases/latest"><img src="badges/version.svg" alt="version" /></a>
   <img src="badges/platform.svg" alt="platform" />
   <a href="https://www.npmjs.com/package/localmcp-cli"><img src="https://img.shields.io/npm/v/localmcp-cli?label=npx%20localmcp-cli" alt="npx localmcp-cli" /></a>
   <a href="https://skillhub.cn/skills/localmcp"><img src="https://img.shields.io/badge/SkillHub.cn-localmcp-151412?labelColor=dfb053" alt="SkillHub.cn" /></a>
-  <a href="https://github.com/ssesweb/local-mcp/actions/workflows/ci.yml"><img src="https://github.com/ssesweb/local-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml"><img src="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="../LICENSE"><img src="badges/license.svg" alt="Apache-2.0 License" /></a>
-  <a href="https://github.com/ssesweb/local-mcp/stargazers"><img src="https://img.shields.io/github/stars/ssesweb/local-mcp?style=flat&color=dfb053" alt="GitHub Stars" /></a>
+  <a href="https://github.com/newwangshaofeng/local-mcp/stargazers"><img src="https://img.shields.io/github/stars/newwangshaofeng/local-mcp?style=flat&color=dfb053" alt="GitHub Stars" /></a>
 </p>
 
 <p>
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="#下载">立即下载</a> · <a href="#核心能力">核心能力</a> · <a href="#快速使用">快速使用</a> · <a href="#内置工具与技能">内置工具</a> · <a href="https://skillhub.cn/skills/localmcp">SkillHub.cn</a> · <a href="https://github.com/ssesweb/local-mcp/releases/latest">版本发布</a> · <a href="https://github.com/ssesweb/local-mcp/issues">问题反馈</a>
+  <a href="#下载">立即下载</a> · <a href="#核心能力">核心能力</a> · <a href="#快速使用">快速使用</a> · <a href="#内置工具与技能">内置工具</a> · <a href="https://skillhub.cn/skills/localmcp">SkillHub.cn</a> · <a href="https://github.com/newwangshaofeng/local-mcp/releases/latest">版本发布</a> · <a href="https://github.com/newwangshaofeng/local-mcp/issues">问题反馈</a>
 </p>
 
 </div>
@@ -42,18 +42,18 @@
 
 | 平台 | 类型 | 直接下载（始终最新） |
 | :--- | :--- | :--- |
-| Windows x64 | 安装版（MSI 一键静默安装与升级） | [LocalMCP-win-x64.msi](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-win-x64.msi) |
-| Windows x64 | 绿色便携版（解压即用） | [LocalMCP-win-x64-portable.zip](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-win-x64-portable.zip) |
-| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | [LocalMCP-mac-arm64.dmg](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-mac-arm64.dmg) |
+| Windows x64 | 安装版（MSI 一键静默安装与升级） | [LocalMCP-win-x64.msi](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-win-x64.msi) |
+| Windows x64 | 绿色便携版（解压即用） | [LocalMCP-win-x64-portable.zip](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-win-x64-portable.zip) |
+| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | [LocalMCP-mac-arm64.dmg](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-mac-arm64.dmg) |
 
-> 历史版本 / `SHA256SUMS.txt`：[GitHub Releases](https://github.com/ssesweb/local-mcp/releases/latest) · macOS 未签名：`系统设置 > 隐私与安全性 > 仍要打开`
+> 历史版本 / `SHA256SUMS.txt`：[GitHub Releases](https://github.com/newwangshaofeng/local-mcp/releases/latest) · macOS 未签名：`系统设置 > 隐私与安全性 > 仍要打开`
 
 **升级旧版 Windows 便携版。** 如果点击「立即更新」后打开压缩包或弹出压缩工具选择框，请先从系统托盘退出 LocalMCP。将上表中的最新版便携 ZIP 解压到新目录，再把旧目录的 `data/` 复制到新 `LocalMCP.exe` 同级后启动。请保留旧目录，直到确认设置正常。便携版从 v0.2.5 起支持原地更新。
 
 - **Agent 自动安装**：[AGENT_SETUP.md](AGENT_SETUP.md)（自动安装 > 启动 > FRP 配置）
 
 ```text
-阅读 https://raw.githubusercontent.com/ssesweb/local-mcp/main/docs/AGENT_SETUP.md 并为当前设备（或指定 Linux 主机）自动安装与启动 LocalMCP
+阅读 https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/AGENT_SETUP.md 并为当前设备（或指定 Linux 主机）自动安装与启动 LocalMCP
 ```
 
 - **命令行（Node >= 24）**：[CLI_ZH.md](CLI_ZH.md)（`npm i -g localmcp-cli` > `localmcp` > `status / ui / stop`）
@@ -161,41 +161,20 @@
 
 由 **Tong Li（QuietPhoenix）** 独立设计与维护。工具本体持续开源；如需 MCP / Agent 工具链定制开发、企业私有化接入、桌面与浏览器自动化方案，或有技术交流与团队机会，欢迎联系：
 
-- **微信交流群**：下方扫码直接进群（如遇群满或二维码过期，请加微信 `Quiet_Phoenix` 备注 `LocalMCP` 拉群）
-- **QQ 交流群**：`801123215`
-- **作者微信**：`Quiet_Phoenix`（备注 `LocalMCP` 拉群 / 合作交流）
 - **X (Twitter)**：[@sses_alain](https://x.com/sses_alain)
-- **邮箱**：`tongfeng5861#foxmail.com`（请将 `#` 替换为 `@`）
 - **个人博客**：[www.quietphoenix.top](https://www.quietphoenix.top)
 - **GitHub**：[@ssesweb](https://github.com/ssesweb)
 - **友链社区**：[LINUX DO](https://linux.do) — 新的理想型开发者社区
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-group-qr.webp" width="160" alt="LocalMCP 微信交流群二维码" /><br />
-      <sub>微信交流群（LocalMCP）</sub>
-    </td>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/qq-group-qr.webp" width="160" alt="本地智控 QQ 交流群二维码 (801123215)" /><br />
-      <sub>QQ 交流群（801123215）</sub>
-    </td>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-qr.webp" width="160" alt="作者微信二维码 (Quiet_Phoenix，备注 LocalMCP 拉群)" /><br />
-      <sub>作者微信（满员/过期兜底）</sub>
-    </td>
-  </tr>
-</table>
 
 <br>
 
 ## Star History
 
-<a href="https://www.star-history.com/#ssesweb/local-mcp&Date">
+<a href="https://www.star-history.com/#newwangshaofeng/local-mcp&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date" />
  </picture>
 </a>
 

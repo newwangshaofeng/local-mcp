@@ -7,14 +7,14 @@
 <p>Zero-Login Tunneling · Multi-Engine Session Orchestration · 5-Breakpoint /ui Remote Workbench · Millisecond Search · Cua Background Control</p>
 
 <p>
-  <a href="https://github.com/ssesweb/local-mcp/releases/latest"><img src="https://raw.githubusercontent.com/ssesweb/local-mcp/main/docs/badges/version.svg" alt="version" /></a>
-  <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/main/docs/badges/platform.svg" alt="platform" />
+  <a href="https://github.com/newwangshaofeng/local-mcp/releases/latest"><img src="https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/badges/version.svg" alt="version" /></a>
+  <img src="https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/badges/platform.svg" alt="platform" />
   <a href="https://www.npmjs.com/package/localmcp-cli"><img src="https://img.shields.io/npm/v/localmcp-cli?label=npx%20localmcp-cli" alt="npx localmcp-cli" /></a>
   <a href="https://skillhub.cn/skills/localmcp"><img src="https://img.shields.io/badge/SkillHub-localmcp-151412?labelColor=dfb053" alt="SkillHub" /></a>
   <a href="https://clawhub.ai/skills/localmcp"><img src="https://img.shields.io/badge/ClawHub-localmcp-151412" alt="ClawHub" /></a>
-  <a href="https://github.com/ssesweb/local-mcp/actions/workflows/ci.yml"><img src="https://github.com/ssesweb/local-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://raw.githubusercontent.com/ssesweb/local-mcp/main/docs/badges/license.svg" alt="Apache-2.0 License" /></a>
-  <a href="https://github.com/ssesweb/local-mcp/stargazers"><img src="https://img.shields.io/github/stars/ssesweb/local-mcp?style=flat&color=dfb053" alt="GitHub Stars" /></a>
+  <a href="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml"><img src="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/badges/license.svg" alt="Apache-2.0 License" /></a>
+  <a href="https://github.com/newwangshaofeng/local-mcp/stargazers"><img src="https://img.shields.io/github/stars/newwangshaofeng/local-mcp?style=flat&color=dfb053" alt="GitHub Stars" /></a>
 </p>
 
 <p>
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#download">Download</a> · <a href="#core-capabilities">Capabilities</a> · <a href="#quick-start">Quick Start</a> · <a href="#built-in-tools--skills">Tools & Skills</a> · <a href="https://skillhub.cn/skills/localmcp">SkillHub</a> · <a href="https://github.com/ssesweb/local-mcp/releases/latest">Releases</a> · <a href="https://github.com/ssesweb/local-mcp/issues">Issues</a>
+  <a href="#download">Download</a> · <a href="#core-capabilities">Capabilities</a> · <a href="#quick-start">Quick Start</a> · <a href="#built-in-tools--skills">Tools & Skills</a> · <a href="https://skillhub.cn/skills/localmcp">SkillHub</a> · <a href="https://github.com/newwangshaofeng/local-mcp/releases/latest">Releases</a> · <a href="https://github.com/newwangshaofeng/local-mcp/issues">Issues</a>
 </p>
 
 </div>
@@ -43,18 +43,18 @@
 
 | Platform | Type | Direct Download (Always Latest) |
 | :--- | :--- | :--- |
-| Windows x64 | One-Click Silent MSI Installer | [LocalMCP-win-x64.msi](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-win-x64.msi) |
-| Windows x64 | Portable ZIP | [LocalMCP-win-x64-portable.zip](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-win-x64-portable.zip) |
-| macOS Apple Silicon (M1–M4) | Disk Image (DMG) | [LocalMCP-mac-arm64.dmg](https://github.com/ssesweb/local-mcp/releases/latest/download/LocalMCP-mac-arm64.dmg) |
+| Windows x64 | One-Click Silent MSI Installer | [LocalMCP-win-x64.msi](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-win-x64.msi) |
+| Windows x64 | Portable ZIP | [LocalMCP-win-x64-portable.zip](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-win-x64-portable.zip) |
+| macOS Apple Silicon (M1–M4) | Disk Image (DMG) | [LocalMCP-mac-arm64.dmg](https://github.com/newwangshaofeng/local-mcp/releases/latest/download/LocalMCP-mac-arm64.dmg) |
 
-> Releases & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/ssesweb/local-mcp/releases/latest) · macOS unsigned: `System Settings > Privacy & Security > Open Anyway`
+> Releases & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/newwangshaofeng/local-mcp/releases/latest) · macOS unsigned: `System Settings > Privacy & Security > Open Anyway`
 
 **Updating an older Windows portable copy.** If **Update now** opens a ZIP or asks you to choose an archive app, exit LocalMCP from the system tray. Extract the latest Portable ZIP from the table into a new folder, then copy the old `data/` folder next to the new `LocalMCP.exe` before launching it. Keep the old folder until you have verified your settings. In-place portable updates are supported starting with v0.2.5.
 
 - **Agent Auto-Setup**: [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) (`Install > Launch > FRP`)
 
 ```text
-Read https://raw.githubusercontent.com/ssesweb/local-mcp/main/docs/AGENT_SETUP.md and auto-install & start LocalMCP on this machine (or my Linux host)
+Read https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/AGENT_SETUP.md and auto-install & start LocalMCP on this machine (or my Linux host)
 ```
 
 - **CLI (Node >= 24)**: [docs/CLI.md](docs/CLI.md) (`npm i -g localmcp-cli` > `localmcp` > `status / ui / stop`)
@@ -161,39 +161,18 @@ Auto-pruned per OS on connect, with `GUIDE.md` rules and localized local skills 
 ## Community
 
 - **X (Twitter)**: [@sses_alain](https://x.com/sses_alain) — Release updates, workflows, and direct feedback.
-- **GitHub Issues**: [github.com/ssesweb/local-mcp/issues](https://github.com/ssesweb/local-mcp/issues) — Bug reports and feature requests.
+- **GitHub Issues**: [github.com/newwangshaofeng/local-mcp/issues](https://github.com/newwangshaofeng/local-mcp/issues) — Bug reports and feature requests.
 - **LINUX DO**: [linux.do](https://linux.do) — A new ideal tech community for developers and AI builders.
-
-<details>
-<summary>WeChat Community Group (微信交流群) &amp; QQ Group (<code>801123215</code>) QR Codes</summary>
-<br>
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-group-qr.webp" width="156" alt="LocalMCP WeChat Community Group QR" /><br />
-      <sub>WeChat Group (LocalMCP)</sub>
-    </td>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/qq-group-qr.webp" width="156" alt="LocalMCP QQ Group QR (801123215)" /><br />
-      <sub>QQ Group (801123215)</sub>
-    </td>
-    <td align="center">
-      <img src="https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-qr.webp" width="156" alt="Author WeChat QR (Quiet_Phoenix)" /><br />
-      <sub>Author WeChat (Quiet_Phoenix)</sub>
-    </td>
-  </tr>
-</table>
-</details>
 
 <br>
 
 ## Star History
 
-<a href="https://www.star-history.com/#ssesweb/local-mcp&Date">
+<a href="https://www.star-history.com/#newwangshaofeng/local-mcp&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ssesweb/local-mcp&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=newwangshaofeng/local-mcp&type=Date" />
  </picture>
 </a>
 
@@ -205,4 +184,4 @@ Keep URLs containing `secret-key` strictly private to your own trusted clients.
 
 Released under the [Apache License 2.0](LICENSE) (Copyright © 2026 Tong Li / [@ssesweb](https://github.com/ssesweb)). Per Section 4(d) of the license, redistributions and derivative works must retain the [NOTICE](NOTICE) attribution file. Third-party component notices are listed in [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
 
-Designed and maintained by **Tong Li (QuietPhoenix)**. Open to **AI / Agent engineering roles**, enterprise adoption, and technical collaboration — reach out via X [@sses_alain](https://x.com/sses_alain), `tongfeng5861#foxmail.com` (replace `#` with `@`), or [www.quietphoenix.top](https://www.quietphoenix.top).
+Designed and maintained by **Tong Li (QuietPhoenix)**. Open to **AI / Agent engineering roles**, enterprise adoption, and technical collaboration — reach out via X [@sses_alain](https://x.com/sses_alain) or [www.quietphoenix.top](https://www.quietphoenix.top).

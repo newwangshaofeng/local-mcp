@@ -273,8 +273,8 @@ for (const platform of ["win32", "darwin", "linux"]) {
   if (/<button\b/.test(pickerJsx)) {
     throw new Error("UI Gate failed: DeviceIconPicker.jsx must use standard <Button> component instead of raw <button>");
   }
-  if (!appJsx.includes("grid-cols-[128px_64px_64px]")) {
-    throw new Error("UI Gate failed: About updatePolicy segmented bar must use 128px+64px+64px modular grid (262px outer)");
+  if (!appJsx.includes("grid-cols-[128px_128px]")) {
+    throw new Error("UI Gate failed: About updatePolicy segmented bar must use 128px+128px modular grid (262px outer)");
   }
   if (appJsx.includes("auto-cols-[86px]")) {
     throw new Error("UI Gate failed: Found forbidden non-multiple auto-cols-[86px] in App.jsx");

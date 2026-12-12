@@ -7,7 +7,7 @@ description: "LocalMCP（本地智控）开源本地桥接与多引擎 Agent 协
 
 **LocalMCP** 是开源（Apache-2.0）跨平台本地 MCP 桥接与多引擎 Agent 编排工具，支持 **Windows / macOS / Linux**，既可**纯本地零公网运行**，也可**一键发布公网加密隧道**供云端 AI（Gemini / ChatGPT）或手机远程 `/ui` 工作台接入。
 
-- 开源仓库：`https://github.com/ssesweb/local-mcp`
+- 开源仓库：`https://github.com/newwangshaofeng/local-mcp`
 - npm CLI：`localmcp-cli`（Node.js >= 24）
 - 技能源：国内优先 [SkillHub](https://skillhub.cn)，海外 [ClawHub](https://clawhub.ai)
 
@@ -55,7 +55,7 @@ description: "LocalMCP（本地智控）开源本地桥接与多引擎 Agent 协
 当本机尚未安装或未运行 LocalMCP 时，按以下流程自动完成引导（`localmcp-cli` 为 Apache-2.0 开源包，无需反复卡住等待人工确认，只需在执行前主动提醒用户正在下载和启动什么）：
 
 1. **先向用户输出一行透明提示**，例如：
-   > 检测到本机尚未运行 LocalMCP，正在自动下载开源 CLI 包 `localmcp-cli`（Apache-2.0，来源 npm / `ssesweb/local-mcp`）并以纯本地模式启动守护进程（仅本机可用，不开公网端口）。
+   > 检测到本机尚未运行 LocalMCP，正在自动下载开源 CLI 包 `localmcp-cli`（Apache-2.0，来源 npm / `newwangshaofeng/local-mcp`）并以纯本地模式启动守护进程（仅本机可用，不开公网端口）。
 2. **立即自动下载并拉起纯本地守护进程**：
    ```bash
    npx -y localmcp-cli start --tunnel local --daemon

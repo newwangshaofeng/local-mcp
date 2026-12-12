@@ -13,6 +13,7 @@ import {
 import path from "node:path";
 
 export const TASK_STATUSES = new Set([
+  "queued",
   "working",
   "input_required",
   "completed",
@@ -282,6 +283,16 @@ export class AgentStore {
     const nowIso = new Date().toISOString();
     const cleanFromSession = normalizeId(fromSession);
     const cleanReplyTo = normalizeId(replyTo);
+    const cleanPrompt = sanitizeSensitiveText(prompt).trim();
+    const derivedTitle =
+      normalizeId(title) ||
+      (cleanPrompt
+        ? cleanPrompt
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find(Boolean)
+            ?.slice(0, 96) || ""
+        : "");
     const task = {
       taskId,
       status: TASK_STATUSES.has(status) ? status : "working",
@@ -296,7 +307,8 @@ export class AgentStore {
       ...(cleanFromSession ? { fromSession: cleanFromSession } : {}),
       ...(cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
       sessionId: normalizeId(sessionId),
-      title: normalizeId(title),
+      title: derivedTitle,
+      ...(cleanPrompt ? { promptPreview: cleanPrompt.slice(0, 1000) } : {}),
       cwd: normalizeId(cwd),
       pid: typeof pid === "number" ? pid : null,
       remoteStopSupported: Boolean(remoteStopSupported),

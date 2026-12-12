@@ -125,6 +125,39 @@ export const ACP_AGENT_CATALOG = Object.freeze([
     coreEngine: true,
   },
   {
+    engine: "droid",
+    registryId: "droid",
+    label: "Droid",
+    binNames: ["droid"],
+    acpArgs: ["exec", "--output-format", "acp"],
+    acpEnv: {
+      DROID_DISABLE_AUTO_UPDATE: "true",
+      FACTORY_DROID_AUTO_UPDATE_ENABLED: "false",
+    },
+    protocolVersion: ACP_PROTOCOL_VERSION,
+    aliases: ["factory-droid", "factory"],
+    coreEngine: true,
+    extraPaths({ home, env, platform }) {
+      const localAppData = env?.LOCALAPPDATA || path.join(home, "AppData", "Local");
+      return [
+        env?.DROID_BIN || "",
+        ...(platform === "win32"
+          ? [
+              path.join(home, "bin", "droid.exe"),
+              path.join(home, ".local", "bin", "droid.exe"),
+              path.join(home, ".factory", "bin", "droid.exe"),
+              path.join(localAppData, "Factory", "droid.exe"),
+            ]
+          : [
+              path.join(home, ".local", "bin", "droid"),
+              path.join(home, ".factory", "bin", "droid"),
+              "/opt/homebrew/bin/droid",
+              "/usr/local/bin/droid",
+            ]),
+      ];
+    },
+  },
+  {
     engine: "auggie",
     registryId: "auggie",
     label: "Auggie CLI",
@@ -268,6 +301,7 @@ export function detectAcpAgent(
       acpCommand: "",
       acpBin: "",
       acpArgs: [],
+      acpEnv: {},
       protocolVersion: null,
       onPath: false,
       source: "none",
@@ -315,6 +349,7 @@ export function detectAcpAgent(
 
   const acpSupported = Boolean(resolvedBin);
   const acpArgs = Array.isArray(def.acpArgs) ? [...def.acpArgs] : [];
+  const acpEnv = def.acpEnv && typeof def.acpEnv === "object" ? { ...def.acpEnv } : {};
   return {
     engine: def.engine,
     registryId: def.registryId,
@@ -323,6 +358,7 @@ export function detectAcpAgent(
     acpCommand: acpSupported ? formatAcpCommandString(resolvedBin, acpArgs) : "",
     acpBin: resolvedBin,
     acpArgs,
+    acpEnv,
     protocolVersion: acpSupported ? def.protocolVersion || ACP_PROTOCOL_VERSION : null,
     onPath,
     source,
@@ -384,7 +420,7 @@ export async function probeAcpHandshake(
     command: info.acpBin,
     args: info.acpArgs,
     cwd,
-    env,
+    env: info.acpEnv && Object.keys(info.acpEnv).length > 0 ? { ...env, ...info.acpEnv } : env,
     requestTimeoutMs: timeoutMs,
   });
   try {

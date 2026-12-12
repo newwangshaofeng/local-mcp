@@ -210,6 +210,888 @@ async function walkDirectory(dirPath, { maxDepth, includeHidden, maxEntries, off
   return { entries, truncated, unreadableDirs };
 }
 
+function withCode(error, code) {
+  if (error && typeof error === "object" && !error.code) error.code = code;
+  return error;
+}
+
+function toWriteBuffer(content, encoding) {
+  const rawContent = String(content ?? "");
+  return encoding === "base64"
+    ? Buffer.from(rawContent.replace(/\s+/g, ""), "base64")
+    : Buffer.from(rawContent, "utf8");
+}
+
+const EDIT_ITEM_SCHEMA = {
+  type: "object",
+  properties: {
+    old_string: { type: "string", minLength: 1 },
+    new_string: { type: "string" },
+    replace_all: { type: "boolean" },
+    expected_replacements: { type: "integer", minimum: 1 },
+  },
+  required: ["old_string", "new_string"],
+  additionalProperties: false,
+};
+
+async function listDirectoryCore(config, args) {
+  const dirPath = await config.resolveAllowedPath(args.path || ".", { mustExist: true, accessMode: "read" });
+  const depth = Math.min(Math.max(Number(args.depth ?? 1) || 1, 1), 3);
+  const includeHidden = Boolean(args.includeHidden);
+  const offset = Math.max(0, Math.trunc(Number(args.offset ?? 0) || 0));
+  const maxEntries = Math.min(
+    Math.max(Math.trunc(Number(args.limit ?? config.state.maxDirectoryEntries) || config.state.maxDirectoryEntries), 1),
+    2000
+  );
+  const { entries, truncated, unreadableDirs } = await walkDirectory(dirPath, {
+    maxDepth: depth,
+    includeHidden,
+    offset,
+    assertPublicPath: config.assertPublicPath,
+    maxEntries,
+  });
+  const payload = {
+    root: dirPath,
+    offset,
+    limit: maxEntries,
+    count: entries.length,
+    truncated,
+    hasMore: truncated,
+    nextOffset: truncated ? offset + entries.length : null,
+    entries,
+    ...(unreadableDirs.length > 0
+      ? { unreadableDirs, warnings: [`Skipped ${unreadableDirs.length} unreadable subdirectory(s).`] }
+      : {}),
+  };
+  return payload;
+}
+
+async function readFileCore(config, args, { byteCap = Infinity } = {}) {
+  if (!args.path || typeof args.path !== "string") {
+    throw new Error("path is required.");
+  }
+  const filePath = await config.resolveAllowedPath(args.path, { mustExist: true, accessMode: "read" });
+  const encoding = args.encoding === "base64" ? "base64" : "utf8";
+  const baseByteLimit = Math.min(
+    Math.max(Number(args.maxBytes ?? config.state.maxReadBytes) || config.state.maxReadBytes, 1),
+    config.state.maxReadBytes,
+    1048576
+  );
+  const byteLimit = Math.max(1, Math.min(baseByteLimit, Number.isFinite(byteCap) ? Math.floor(byteCap) : baseByteLimit));
+
+  const info = await stat(filePath);
+  if (!info.isFile()) {
+    throw withCode(new Error(`Target "${filePath}" is not a regular file.`), "NOT_A_FILE");
+  }
+
+  const explicitLineArgs =
+    args.startLine !== undefined ||
+    args.endLine !== undefined ||
+    args.maxLines !== undefined ||
+    args.limit !== undefined ||
+    args.withLineNumbers !== undefined;
+
+  const dshLineOffset = encoding === "utf8" && args.byteOffset === undefined && args.offset !== undefined;
+  const lineMode = encoding === "utf8" && args.byteOffset === undefined && (explicitLineArgs || dshLineOffset);
+
+  if (lineMode) {
+    if (info.size > MAX_LINE_READ_FILE_BYTES) {
+      throw withCode(
+        new Error(
+          `File size (${info.size} bytes) exceeds line-range read limit (${MAX_LINE_READ_FILE_BYTES} bytes). Use byteOffset or transfer_file read_chunk instead.`
+        ),
+        "FILE_TOO_LARGE"
+      );
+    }
+    const raw = await readFile(filePath, "utf8");
+    const normalized = raw.replace(/\r\n/g, "\n");
+    const allLines = normalized === "" ? [] : normalized.split("\n");
+    if (allLines.length > 0 && normalized.endsWith("\n")) allLines.pop();
+    const totalLines = allLines.length;
+
+    const startLine = Math.max(1, Number(args.startLine ?? args.offset ?? 1) || 1);
+    if (totalLines === 0 || startLine > totalLines) {
+      const payload = {
+        path: filePath,
+        encoding: "utf8",
+        size: info.size,
+        totalLines,
+        startLine: 0,
+        endLine: 0,
+        linesRead: 0,
+        bytesRead: 0,
+        nextLine: null,
+        eof: true,
+        truncated: false,
+        content: "",
+      };
+      return { payload, byteLimited: false };
+    }
+
+    const requestedMaxLines = args.limit ?? args.maxLines;
+    const defaultLineCount = requestedMaxLines !== undefined ? Number(requestedMaxLines) : 600;
+    const defaultEnd =
+      args.endLine !== undefined
+        ? Number(args.endLine)
+        : startLine + defaultLineCount - 1;
+    const maxLineCap = Math.min(2000, Math.max(1, requestedMaxLines !== undefined ? Number(requestedMaxLines) : 2000));
+    const requestedEnd = Math.min(totalLines, Math.max(startLine - 1, defaultEnd));
+    const cappedEnd = Math.min(requestedEnd, startLine + maxLineCap - 1);
+
+    // Default to numbered lines when using DSH/Codex offset/limit pagination unless explicitly disabled.
+    const useLineNumbers =
+      args.withLineNumbers !== undefined
+        ? Boolean(args.withLineNumbers)
+        : args.offset !== undefined || args.limit !== undefined;
+
+    const selected = [];
+    let byteCount = 0;
+    let truncatedByBytes = false;
+    let lineTruncated = false;
+    let actualEnd = startLine - 1;
+
+    for (let lineNum = startLine; lineNum <= cappedEnd; lineNum += 1) {
+      const lineText = allLines[lineNum - 1] ?? "";
+      const formatted = useLineNumbers ? `${lineNum}: ${lineText}` : lineText;
+      const additionBytes = Buffer.byteLength(selected.length > 0 ? `\n${formatted}` : formatted, "utf8");
+      if (byteCount + additionBytes > byteLimit) {
+        if (selected.length > 0) {
+          truncatedByBytes = true;
+          break;
+        }
+        selected.push(sliceUtf8ToBytes(formatted, byteLimit));
+        truncatedByBytes = true;
+        lineTruncated = true;
+        actualEnd = lineNum;
+        break;
+      }
+      selected.push(formatted);
+      byteCount += additionBytes;
+      actualEnd = lineNum;
+    }
+
+    const content = selected.join("\n");
+    const eof = !lineTruncated && actualEnd >= totalLines;
+    const truncated = truncatedByBytes || actualEnd < totalLines;
+    const payload = {
+      path: filePath,
+      encoding: "utf8",
+      size: info.size,
+      totalLines,
+      startLine,
+      endLine: Math.max(0, actualEnd),
+      linesRead: selected.length,
+      bytesRead: Buffer.byteLength(content, "utf8"),
+      nextLine: eof ? null : (lineTruncated ? actualEnd : actualEnd + 1),
+      eof,
+      truncated,
+      ...(lineTruncated ? { lineTruncated: true } : {}),
+      content,
+    };
+    return { payload, byteLimited: truncatedByBytes && byteLimit < baseByteLimit };
+  }
+
+  const byteOffset = Math.max(0, Number(args.byteOffset ?? args.offset ?? 0) || 0);
+  if (byteOffset >= info.size) {
+    const payload = {
+      path: filePath,
+      encoding,
+      size: info.size,
+      byteOffset,
+      bytesRead: 0,
+      nextOffset: info.size,
+      eof: true,
+      truncated: false,
+      content: "",
+    };
+    return { payload, byteLimited: false };
+  }
+
+  const readSize = Math.min(info.size - byteOffset, byteLimit);
+  const handle = await open(filePath, "r");
+  let buf;
+  try {
+    buf = Buffer.alloc(readSize);
+    const { bytesRead } = await handle.read(buf, 0, readSize, byteOffset);
+    buf = buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+  const content = buf.toString(encoding);
+  const nextOffset = byteOffset + buf.length;
+  const eof = nextOffset >= info.size;
+  const payload = {
+    path: filePath,
+    encoding,
+    size: info.size,
+    byteOffset,
+    bytesRead: buf.length,
+    nextOffset,
+    eof,
+    truncated: !eof,
+    content,
+  };
+  return { payload, byteLimited: !eof && byteLimit < baseByteLimit && buf.length >= byteLimit };
+}
+
+async function writeFileCore(config, args) {
+  if (!args.path || typeof args.path !== "string") {
+    throw new Error("path is required.");
+  }
+  const mode = args.mode || "overwrite";
+  const encoding = args.encoding === "base64" ? "base64" : "utf8";
+  const filePath = await config.resolveAllowedPath(args.path, { mustExist: false });
+  await mkdir(path.dirname(filePath), { recursive: true });
+
+  const buffer = toWriteBuffer(args.content, encoding);
+
+  if (mode === "append") {
+    await appendFile(filePath, buffer);
+  } else {
+    await writeFile(filePath, buffer, { flag: mode === "create" ? "wx" : "w" });
+  }
+
+  const info = await stat(filePath);
+  const payload = {
+    path: filePath,
+    mode,
+    encoding,
+    bytesWritten: buffer.length,
+    totalSize: info.size,
+    sha256: sha256Buffer(buffer),
+  };
+  return payload;
+}
+
+async function editFileCore(config, args, { dryRun = Boolean(args.dryRun), overlay = null } = {}) {
+  let filePath;
+  let original;
+  if (overlay) {
+    const overlayKey = await config.resolveAllowedPath(args.path, { mustExist: false });
+    if (overlay.has(overlayKey)) {
+      filePath = overlayKey;
+      original = overlay.get(overlayKey).toString("utf8");
+    }
+  }
+  if (original === undefined) {
+    filePath = await config.resolveAllowedPath(args.path, { mustExist: true });
+    const info = await stat(filePath);
+    if (!info.isFile()) {
+      throw withCode(new Error(`Target "${filePath}" is not a regular file.`), "NOT_A_FILE");
+    }
+    if (info.size > MAX_LINE_READ_FILE_BYTES) {
+      throw withCode(
+        new Error(`File size (${info.size} bytes) exceeds edit_file limit (${MAX_LINE_READ_FILE_BYTES} bytes).`),
+        "FILE_TOO_LARGE"
+      );
+    }
+    original = await readFile(filePath, "utf8");
+  }
+  const eol = detectEol(original);
+  const totalLinesBefore = original === "" ? 0 : original.replace(/\r\n/g, "\n").split("\n").length;
+  let updated = original;
+  let totalReplacements = 0;
+  let editsApplied = 0;
+
+  if (args.startLine !== undefined) {
+    if (args.content === undefined) {
+      throw new Error("content is required when using startLine/endLine replacement.");
+    }
+    const normalized = original.replace(/\r\n/g, "\n");
+    const hadTrailingNewline = normalized.endsWith("\n");
+    const lines = normalized === "" ? [] : normalized.split("\n");
+    if (hadTrailingNewline) lines.pop();
+
+    const startLine = Number(args.startLine);
+    const endLine = args.endLine !== undefined ? Number(args.endLine) : startLine;
+    if (startLine < 1 || startLine > lines.length + 1) {
+      throw new Error(`startLine (${startLine}) is out of range (1..${lines.length + 1}).`);
+    }
+    if (endLine > lines.length) {
+      throw new Error(`endLine (${endLine}) exceeds total lines (${lines.length}).`);
+    }
+
+    const replacementRaw = String(args.content).replace(/\r\n/g, "\n");
+    const replacementLines = replacementRaw === "" ? [] : replacementRaw.split("\n");
+    if (replacementLines.length > 0 && replacementRaw.endsWith("\n")) {
+      replacementLines.pop();
+    }
+
+    const deleteCount = endLine >= startLine ? endLine - startLine + 1 : 0;
+    lines.splice(startLine - 1, deleteCount, ...replacementLines);
+    updated = lines.length === 0 ? "" : lines.join(eol) + (hadTrailingNewline ? eol : "");
+    totalReplacements = 1;
+    editsApplied = 1;
+  } else {
+    const editList = Array.isArray(args.edits)
+      ? args.edits
+      : args.old_string !== undefined
+        ? [
+            {
+              old_string: args.old_string,
+              new_string: args.new_string ?? "",
+              replace_all: Boolean(args.replace_all),
+              expected_replacements: args.expected_replacements,
+            },
+          ]
+        : [];
+
+    if (editList.length === 0) {
+      throw new Error("Provide old_string/new_string, edits[], or startLine/content.");
+    }
+
+    for (let i = 0; i < editList.length; i += 1) {
+      const item = editList[i];
+      if (!item.old_string) {
+        throw new Error(`Edit #${i + 1} has an empty old_string.`);
+      }
+      const needle = normalizeToEol(item.old_string, eol);
+      const replacement = normalizeToEol(item.new_string ?? "", eol);
+      const matches = findAllOccurrences(updated, needle);
+
+      if (matches.length === 0) {
+        throw withCode(new Error(`Edit #${i + 1}: old_string not found in "${filePath}".`), "EDIT_NOT_FOUND");
+      }
+      if (item.expected_replacements !== undefined && matches.length !== item.expected_replacements) {
+        const linesList = matches.slice(0, 5).map(pos => offsetToLineNumber(updated, pos)).join(", ");
+        throw withCode(
+          new Error(
+            `Edit #${i + 1}: expected ${item.expected_replacements} occurrence(s), found ${matches.length} (lines: ${linesList}).`
+          ),
+          "EDIT_COUNT_MISMATCH"
+        );
+      }
+      if (!item.replace_all && item.expected_replacements === undefined && matches.length > 1) {
+        const linesList = matches.slice(0, 5).map(pos => offsetToLineNumber(updated, pos)).join(", ");
+        throw withCode(
+          new Error(
+            `Edit #${i + 1}: old_string matched ${matches.length} times (lines: ${linesList}). Provide more context or set replace_all: true.`
+          ),
+          "EDIT_AMBIGUOUS"
+        );
+      }
+
+      updated = item.replace_all || (item.expected_replacements && item.expected_replacements > 1)
+        ? updated.split(needle).join(replacement)
+        : updated.replace(needle, () => replacement);
+      totalReplacements += matches.length;
+      editsApplied += 1;
+    }
+  }
+
+  if (!dryRun) {
+    await writeFile(filePath, updated, "utf8");
+  }
+  const totalLinesAfter = updated === "" ? 0 : updated.replace(/\r\n/g, "\n").split("\n").length;
+  const diff = buildCompactDiff(original, updated, filePath);
+  const payload = {
+    ok: true,
+    path: filePath,
+    dryRun,
+    editsApplied,
+    replacements: totalReplacements,
+    totalLinesBefore,
+    totalLinesAfter,
+    diff,
+  };
+  return { payload, updated, filePath };
+}
+
+async function statPathCore(config, args, { hash = true } = {}) {
+  const action = "stat";
+  const resolved = await config.resolveAllowedPath(args.path, { mustExist: false, accessMode: "read" });
+  if (!(await pathExists(resolved))) {
+    const payload = { ok: true, action, path: resolved, exists: false };
+    return payload;
+  }
+  const real = await config.resolveAllowedPath(args.path, { mustExist: true, accessMode: "read" });
+  const info = await stat(real);
+  const type = info.isDirectory() ? "directory" : info.isFile() ? "file" : "other";
+  const payload = {
+    ok: true,
+    action,
+    path: real,
+    exists: true,
+    type,
+    size: info.size,
+    mtimeMs: Math.round(info.mtimeMs),
+    mtimeIso: info.mtime.toISOString(),
+    ...(hash && info.isFile() && info.size <= MAX_STAT_HASH_BYTES ? { sha256: await sha256File(real) } : {}),
+  };
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// batch_files: sequential multi-file read/write/edit/stat/list in one call.
+// ---------------------------------------------------------------------------
+
+const BATCH_MAX_OPERATIONS = 50;
+const BATCH_MAX_INPUT_BYTES = 4 * 1024 * 1024;
+const BATCH_MAX_RESULT_BYTES = 2 * 1024 * 1024;
+const BATCH_OPS = ["read", "write", "edit", "stat", "list"];
+export const BATCH_READ_OPS = new Set(["read", "stat", "list"]);
+export const BATCH_WRITE_OPS = new Set(["write", "edit"]);
+const BATCH_OP_FIELDS = Object.freeze({
+  read: {
+    required: ["path"],
+    optional: ["encoding", "maxBytes", "offset", "limit", "byteOffset", "startLine", "endLine", "maxLines", "withLineNumbers"],
+  },
+  write: { required: ["path", "content"], optional: ["encoding", "mode"] },
+  edit: { required: ["path", "edits"], optional: [] },
+  stat: { required: ["path"], optional: [] },
+  list: { required: ["path"], optional: ["depth", "includeHidden", "offset", "limit"] },
+});
+const BATCH_DRY_RUN_WARNING = "dryRun: reflects on-disk state, not pending simulated writes in this batch.";
+
+const BATCH_FILES_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    operations: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        properties: {
+          op: { type: "string", enum: BATCH_OPS },
+          path: { type: "string", minLength: 1 },
+          encoding: { type: "string", enum: ["utf8", "base64"] },
+          maxBytes: { type: "integer", minimum: 1, maximum: 1048576 },
+          byteOffset: { type: "integer", minimum: 0 },
+          startLine: { type: "integer", minimum: 1 },
+          endLine: { type: "integer", minimum: 1 },
+          maxLines: { type: "integer", minimum: 1, maximum: 2000 },
+          withLineNumbers: { type: "boolean" },
+          offset: { type: "integer", minimum: 0 },
+          limit: { type: "integer", minimum: 1, maximum: 2000 },
+          content: { type: "string" },
+          mode: { type: "string", enum: ["create", "overwrite", "append"] },
+          edits: { type: "array", minItems: 1, maxItems: 50, items: EDIT_ITEM_SCHEMA },
+          depth: { type: "integer", minimum: 1, maximum: 3 },
+          includeHidden: { type: "boolean" },
+        },
+        required: ["op", "path"],
+        additionalProperties: false,
+      },
+    },
+    continueOnError: { type: "boolean" },
+    dryRun: { type: "boolean" },
+    control_pin: { type: "string" },
+  },
+  required: ["operations"],
+  additionalProperties: false,
+};
+
+export function resolveBatchFilesAccess(operations) {
+  const list = Array.isArray(operations) ? operations : [];
+  const needsRead = list.some((item) => BATCH_READ_OPS.has(item?.op));
+  const needsWrite = list.some((item) => BATCH_WRITE_OPS.has(item?.op));
+  return { needsRead, needsWrite, tier: needsWrite ? "write" : "read" };
+}
+
+function validateBatchArgs(args) {
+  const operations = args?.operations;
+  if (!Array.isArray(operations) || operations.length === 0) {
+    throw new Error("batch_files: operations must be a non-empty array.");
+  }
+  if (operations.length > BATCH_MAX_OPERATIONS) {
+    throw new Error(
+      `batch_files: operations exceeds limit of ${BATCH_MAX_OPERATIONS} (got ${operations.length}). Split into multiple calls.`
+    );
+  }
+  let inputBytes = 0;
+  operations.forEach((item, index) => {
+    const spec = BATCH_OP_FIELDS[item?.op];
+    if (!spec) {
+      throw new Error(`batch_files: operations[${index}]: unsupported op "${item?.op}".`);
+    }
+    for (const key of Object.keys(item)) {
+      if (key === "op") continue;
+      if (!spec.required.includes(key) && !spec.optional.includes(key)) {
+        throw new Error(`batch_files: operations[${index}]: field "${key}" is not allowed for op "${item.op}".`);
+      }
+    }
+    for (const key of spec.required) {
+      if (item[key] === undefined) {
+        throw new Error(`batch_files: operations[${index}]: field "${key}" is required for op "${item.op}".`);
+      }
+    }
+    if (item.op === "write") inputBytes += Buffer.byteLength(String(item.content ?? ""), "utf8");
+    if (item.op === "edit") {
+      for (const edit of item.edits) {
+        inputBytes +=
+          Buffer.byteLength(String(edit?.old_string ?? ""), "utf8") + Buffer.byteLength(String(edit?.new_string ?? ""), "utf8");
+      }
+    }
+  });
+  if (inputBytes > BATCH_MAX_INPUT_BYTES) {
+    throw new Error(
+      `batch_files: total content size (${inputBytes} bytes) exceeds limit of ${BATCH_MAX_INPUT_BYTES} bytes (4 MiB). Split into multiple calls.`
+    );
+  }
+  return operations;
+}
+
+function classifyBatchError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const raw = error && typeof error === "object" && typeof error.code === "string" ? error.code : "";
+  if (raw) return { message, code: raw };
+  if (/outside LOCAL_CONTROL_ROOTS/.test(message)) return { message, code: "OUTSIDE_ROOTS" };
+  if (/Private runtime path/.test(message)) return { message, code: "PRIVATE_PATH" };
+  return { message };
+}
+
+function isLineModeRead(args) {
+  if (args.encoding === "base64" || args.byteOffset !== undefined) return false;
+  return (
+    args.startLine !== undefined ||
+    args.endLine !== undefined ||
+    args.maxLines !== undefined ||
+    args.limit !== undefined ||
+    args.withLineNumbers !== undefined ||
+    args.offset !== undefined
+  );
+}
+
+async function pendingOverlayKey(config, inputPath, ctx) {
+  if (!ctx.overlay || ctx.overlay.size === 0) return "";
+  try {
+    const key = await config.resolveAllowedPath(inputPath, { mustExist: false, accessMode: "read" });
+    return ctx.overlay.has(key) ? key : "";
+  } catch {
+    return "";
+  }
+}
+
+function annotatePendingError(error, pending) {
+  if (pending && error instanceof Error) {
+    error.message = `${error.message} (dryRun: target only exists as a pending simulated write in this batch)`;
+  }
+  return error;
+}
+
+async function assertWritableParent(filePath) {
+  let dir = path.dirname(filePath);
+  for (;;) {
+    const info = await stat(dir).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info) {
+      if (!info.isDirectory()) {
+        throw withCode(new Error(`ENOTDIR: parent "${dir}" is not a directory.`), "ENOTDIR");
+      }
+      return;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return;
+    dir = parent;
+  }
+}
+
+async function runBatchRead(config, op, ctx) {
+  const pending = await pendingOverlayKey(config, op.path, ctx);
+  if (ctx.budgetLeft < 1) {
+    let filePath;
+    try {
+      filePath = await config.resolveAllowedPath(op.path, { mustExist: true, accessMode: "read" });
+    } catch (error) {
+      throw annotatePendingError(error, pending);
+    }
+    ctx.truncated = true;
+    const cursor = isLineModeRead(op)
+      ? { nextLine: Number(op.startLine ?? op.offset ?? 1) || 1 }
+      : { nextOffset: Number(op.byteOffset ?? op.offset ?? 0) || 0 };
+    return {
+      path: filePath,
+      encoding: op.encoding === "base64" ? "base64" : "utf8",
+      bytesRead: 0,
+      eof: false,
+      truncated: true,
+      budgetExhausted: true,
+      ...cursor,
+      content: "",
+    };
+  }
+  const byteCap = op.encoding === "base64" ? Math.max(1, Math.floor((ctx.budgetLeft * 3) / 4)) : ctx.budgetLeft;
+  let detail;
+  try {
+    detail = await readFileCore(config, op, { byteCap });
+  } catch (error) {
+    throw annotatePendingError(error, pending);
+  }
+  const { payload, byteLimited } = detail;
+  ctx.budgetLeft = Math.max(0, ctx.budgetLeft - Buffer.byteLength(payload.content, "utf8"));
+  if (byteLimited) ctx.truncated = true;
+  return {
+    ...payload,
+    ...(byteLimited ? { budgetTruncated: true } : {}),
+    ...(pending ? { warning: BATCH_DRY_RUN_WARNING } : {}),
+  };
+}
+
+async function simulateBatchWrite(config, op, ctx) {
+  const mode = op.mode || "overwrite";
+  const encoding = op.encoding === "base64" ? "base64" : "utf8";
+  const filePath = await config.resolveAllowedPath(op.path, { mustExist: false });
+  const buffer = toWriteBuffer(op.content, encoding);
+  let current = ctx.overlay.has(filePath) ? ctx.overlay.get(filePath) : undefined;
+  let existsOnDisk = false;
+  let diskSize = 0;
+  if (current === undefined) {
+    const info = await stat(filePath).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info) {
+      if (!info.isFile()) {
+        throw withCode(
+          new Error(`Target "${filePath}" is not a regular file.`),
+          info.isDirectory() ? "EISDIR" : "NOT_A_FILE"
+        );
+      }
+      existsOnDisk = true;
+      diskSize = info.size;
+    } else {
+      await assertWritableParent(filePath);
+    }
+  }
+  const exists = current !== undefined || existsOnDisk;
+  if (mode === "create" && exists) {
+    throw withCode(new Error(`EEXIST: file already exists, open '${filePath}'`), "EEXIST");
+  }
+  let totalSize = buffer.length;
+  if (mode === "append") {
+    if (current === undefined && existsOnDisk && diskSize <= MAX_LINE_READ_FILE_BYTES) {
+      current = await readFile(filePath);
+    }
+    totalSize = (current ? current.length : diskSize) + buffer.length;
+    if (current !== undefined || !existsOnDisk) {
+      ctx.overlay.set(filePath, Buffer.concat([current || Buffer.alloc(0), buffer]));
+    }
+  } else {
+    ctx.overlay.set(filePath, buffer);
+  }
+  return {
+    path: filePath,
+    mode,
+    encoding,
+    dryRun: true,
+    wouldCreate: !exists,
+    bytesWritten: buffer.length,
+    totalSize,
+    sha256: sha256Buffer(buffer),
+  };
+}
+
+async function runBatchEdit(config, op, ctx) {
+  const editArgs = { path: op.path, edits: op.edits };
+  if (ctx.overlay) {
+    const key = await config.resolveAllowedPath(op.path, { mustExist: false });
+    const { payload, updated } = await editFileCore(config, editArgs, { dryRun: true, overlay: ctx.overlay });
+    const buf = Buffer.from(updated, "utf8");
+    ctx.overlay.set(key, buf);
+    return { ...payload, bytesWritten: buf.length, sha256: sha256Buffer(buf) };
+  }
+  const { payload, updated } = await editFileCore(config, editArgs, { dryRun: false });
+  const buf = Buffer.from(updated, "utf8");
+  return { ...payload, bytesWritten: buf.length, sha256: sha256Buffer(buf) };
+}
+
+async function runBatchStat(config, op, ctx) {
+  const pending = await pendingOverlayKey(config, op.path, ctx);
+  const payload = await statPathCore(config, op, { hash: false });
+  return pending ? { ...payload, warning: BATCH_DRY_RUN_WARNING } : payload;
+}
+
+async function runBatchList(config, op, ctx) {
+  const payload = await listDirectoryCore(config, op);
+  let entries = payload.entries;
+  let size = Buffer.byteLength(JSON.stringify(entries), "utf8");
+  let budgetTruncated = false;
+  if (size > ctx.budgetLeft) {
+    const kept = [];
+    let used = 2;
+    for (const entry of entries) {
+      const entrySize = Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
+      if (used + entrySize > ctx.budgetLeft) break;
+      kept.push(entry);
+      used += entrySize;
+    }
+    entries = kept;
+    size = used;
+    budgetTruncated = true;
+    ctx.truncated = true;
+  }
+  ctx.budgetLeft = Math.max(0, ctx.budgetLeft - size);
+  if (!budgetTruncated) return payload;
+  return {
+    ...payload,
+    count: entries.length,
+    truncated: true,
+    hasMore: true,
+    nextOffset: payload.offset + entries.length,
+    budgetTruncated: true,
+    entries,
+  };
+}
+
+function runBatchOp(config, op, ctx) {
+  switch (op.op) {
+    case "read":
+      return runBatchRead(config, op, ctx);
+    case "write":
+      return ctx.overlay ? simulateBatchWrite(config, op, ctx) : writeFileCore(config, op);
+    case "edit":
+      return runBatchEdit(config, op, ctx);
+    case "stat":
+      return runBatchStat(config, op, ctx);
+    case "list":
+      return runBatchList(config, op, ctx);
+    default:
+      throw new Error(`Unsupported op "${op.op}".`);
+  }
+}
+
+async function executeBatchOperations(config, operations, { continueOnError = true, dryRun = false } = {}) {
+  const ctx = { budgetLeft: BATCH_MAX_RESULT_BYTES, overlay: dryRun ? new Map() : null, truncated: false };
+  const results = [];
+  let stoppedAt = null;
+  for (let index = 0; index < operations.length; index += 1) {
+    const op = operations[index];
+    if (stoppedAt !== null) {
+      results.push({
+        index,
+        op: op.op,
+        path: op.path,
+        ok: false,
+        status: "skipped",
+        error: `Skipped: operations[${stoppedAt}] failed and continueOnError is false.`,
+      });
+      continue;
+    }
+    try {
+      const payload = await runBatchOp(config, op, ctx);
+      const { ok: _ok, action: _action, path: resolvedPath, ...rest } = payload;
+      results.push({ index, op: op.op, path: resolvedPath ?? payload.root ?? op.path, ok: true, status: "ok", ...rest });
+    } catch (error) {
+      const { message, code } = classifyBatchError(error);
+      results.push({ index, op: op.op, path: op.path, ok: false, status: "error", ...(code ? { code } : {}), error: message });
+      if (!continueOnError) stoppedAt = index;
+    }
+  }
+  const succeeded = results.filter((item) => item.status === "ok").length;
+  const failed = results.filter((item) => item.status === "error").length;
+  const skipped = results.filter((item) => item.status === "skipped").length;
+  return {
+    ok: failed === 0 && skipped === 0,
+    total: operations.length,
+    succeeded,
+    failed,
+    skipped,
+    dryRun,
+    continueOnError,
+    truncated: ctx.truncated,
+    ...(stoppedAt !== null ? { stoppedAt } : {}),
+    results,
+  };
+}
+
+function renderBatchReadLine(item) {
+  let range;
+  if (item.budgetExhausted) range = "not read";
+  else if (item.totalLines !== undefined) range = `lines ${item.startLine}-${item.endLine}/${item.totalLines}`;
+  else range = `bytes ${item.byteOffset ?? 0}+${item.bytesRead}/${item.size}`;
+  const cursor =
+    item.nextLine !== undefined && item.nextLine !== null
+      ? `nextLine=${item.nextLine}`
+      : item.nextOffset !== undefined && item.nextOffset !== null
+        ? `nextOffset=${item.nextOffset}`
+        : "";
+  const flags = [
+    item.encoding === "base64" ? "base64" : "",
+    item.eof ? "eof" : "",
+    item.truncated ? `truncated${cursor ? `, ${cursor}` : ""}` : "",
+    item.budgetTruncated ? "2 MiB batch budget reached" : "",
+    item.budgetExhausted ? "2 MiB batch budget exhausted" : "",
+  ].filter(Boolean);
+  return `[${item.index}] read OK ${item.path} (${[range, ...flags].join(", ")})`;
+}
+
+function renderBatchText(summary) {
+  const head = [
+    `batch_files${summary.dryRun ? " (dryRun, nothing written)" : ""}: ${summary.total} ops`,
+    `${summary.succeeded} ok`,
+    `${summary.failed} failed`,
+    `${summary.skipped} skipped`,
+    ...(summary.truncated ? ["output truncated by 2 MiB budget"] : []),
+  ].join(" · ");
+  const parts = [head];
+  for (const item of summary.results) {
+    if (item.status === "skipped") {
+      parts.push(`[${item.index}] ${item.op} SKIPPED ${item.path} (continueOnError=false)`);
+      continue;
+    }
+    if (item.status === "error") {
+      parts.push(`[${item.index}] ${item.op} ERROR ${item.path}${item.code ? ` [${item.code}]` : ""} ${item.error}`);
+      continue;
+    }
+    if (item.op === "read") {
+      parts.push(renderBatchReadLine(item));
+      if (item.warning) parts.push(`warning: ${item.warning}`);
+      if (item.content) parts.push(item.content);
+    } else if (item.op === "write") {
+      parts.push(
+        `[${item.index}] write OK ${item.path} mode=${item.mode} bytes=${item.bytesWritten} size=${item.totalSize} sha256=${item.sha256}${
+          item.dryRun ? ` (dryRun${item.wouldCreate ? ", would create" : ""})` : ""
+        }`
+      );
+    } else if (item.op === "edit") {
+      parts.push(
+        `[${item.index}] edit OK ${item.path} edits=${item.editsApplied} replacements=${item.replacements} bytes=${item.bytesWritten} sha256=${item.sha256}${
+          item.dryRun ? " (dryRun)" : ""
+        }`
+      );
+      if (item.diff) parts.push(item.diff);
+    } else if (item.op === "stat") {
+      parts.push(
+        item.exists
+          ? `[${item.index}] stat OK ${item.path} type=${item.type} size=${item.size} mtime=${item.mtimeIso}`
+          : `[${item.index}] stat OK ${item.path} exists=false`
+      );
+      if (item.warning) parts.push(`warning: ${item.warning}`);
+    } else if (item.op === "list") {
+      parts.push(
+        `[${item.index}] list OK ${item.path} (${item.count} entries${item.hasMore ? `, more: nextOffset=${item.nextOffset}` : ""})`
+      );
+      for (const entry of item.entries || []) {
+        parts.push(`${entry.type === "directory" ? "d" : entry.type === "symlink" ? "l" : "f"} ${entry.path}`);
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+function summarizeBatchForAudit(args, result) {
+  const ops = { read: 0, write: 0, edit: 0, stat: 0, list: 0 };
+  const list = Array.isArray(args?.operations) ? args.operations : [];
+  for (const item of list) {
+    if (item && Object.hasOwn(ops, item.op)) ops[item.op] += 1;
+  }
+  const summary = result && !result.isError ? result.structuredContent : null;
+  return {
+    batch: {
+      total: list.length,
+      ops,
+      succeeded: Number(summary?.succeeded ?? 0) || 0,
+      failed: Number(summary?.failed ?? 0) || 0,
+      skipped: Number(summary?.skipped ?? 0) || 0,
+      dryRun: Boolean(args?.dryRun),
+      access: resolveBatchFilesAccess(list).tier,
+      truncated: Boolean(summary?.truncated),
+    },
+  };
+}
+
 export function createFilesystemTools({ config, auth }) {
   return [
     {
@@ -231,34 +1113,7 @@ export function createFilesystemTools({ config, auth }) {
       _meta: toolMeta("Listing local directory", "Local directory listing ready"),
       async handler(args, { authContext }) {
         auth.requireReadAuth(authContext);
-        const dirPath = await config.resolveAllowedPath(args.path || ".", { mustExist: true, accessMode: "read" });
-        const depth = Math.min(Math.max(Number(args.depth ?? 1) || 1, 1), 3);
-        const includeHidden = Boolean(args.includeHidden);
-        const offset = Math.max(0, Math.trunc(Number(args.offset ?? 0) || 0));
-        const maxEntries = Math.min(
-          Math.max(Math.trunc(Number(args.limit ?? config.state.maxDirectoryEntries) || config.state.maxDirectoryEntries), 1),
-          2000
-        );
-        const { entries, truncated, unreadableDirs } = await walkDirectory(dirPath, {
-          maxDepth: depth,
-          includeHidden,
-          offset,
-          assertPublicPath: config.assertPublicPath,
-          maxEntries,
-        });
-        const payload = {
-          root: dirPath,
-          offset,
-          limit: maxEntries,
-          count: entries.length,
-          truncated,
-          hasMore: truncated,
-          nextOffset: truncated ? offset + entries.length : null,
-          entries,
-          ...(unreadableDirs.length > 0
-            ? { unreadableDirs, warnings: [`Skipped ${unreadableDirs.length} unreadable subdirectory(s).`] }
-            : {}),
-        };
+        const payload = await listDirectoryCore(config, args);
         return okResult(JSON.stringify(payload), payload);
       },
     },
@@ -287,167 +1142,8 @@ export function createFilesystemTools({ config, auth }) {
       _meta: toolMeta("Reading local file", "Local file read"),
       async handler(args, { authContext }) {
         auth.requireReadAuth(authContext);
-        if (!args.path || typeof args.path !== "string") {
-          throw new Error("path is required.");
-        }
-        const filePath = await config.resolveAllowedPath(args.path, { mustExist: true, accessMode: "read" });
-        const encoding = args.encoding === "base64" ? "base64" : "utf8";
-        const byteLimit = Math.min(
-          Math.max(Number(args.maxBytes ?? config.state.maxReadBytes) || config.state.maxReadBytes, 1),
-          config.state.maxReadBytes,
-          1048576
-        );
-
-        const info = await stat(filePath);
-        if (!info.isFile()) {
-          throw new Error(`Target "${filePath}" is not a regular file.`);
-        }
-
-        const explicitLineArgs =
-          args.startLine !== undefined ||
-          args.endLine !== undefined ||
-          args.maxLines !== undefined ||
-          args.limit !== undefined ||
-          args.withLineNumbers !== undefined;
-
-        const dshLineOffset = encoding === "utf8" && args.byteOffset === undefined && args.offset !== undefined;
-        const lineMode = encoding === "utf8" && args.byteOffset === undefined && (explicitLineArgs || dshLineOffset);
-
-        if (lineMode) {
-          if (info.size > MAX_LINE_READ_FILE_BYTES) {
-            throw new Error(
-              `File size (${info.size} bytes) exceeds line-range read limit (${MAX_LINE_READ_FILE_BYTES} bytes). Use byteOffset or transfer_file read_chunk instead.`
-            );
-          }
-          const raw = await readFile(filePath, "utf8");
-          const normalized = raw.replace(/\r\n/g, "\n");
-          const allLines = normalized === "" ? [] : normalized.split("\n");
-          if (allLines.length > 0 && normalized.endsWith("\n")) allLines.pop();
-          const totalLines = allLines.length;
-
-          const startLine = Math.max(1, Number(args.startLine ?? args.offset ?? 1) || 1);
-          if (totalLines === 0 || startLine > totalLines) {
-            const payload = {
-              path: filePath,
-              encoding: "utf8",
-              size: info.size,
-              totalLines,
-              startLine: 0,
-              endLine: 0,
-              linesRead: 0,
-              bytesRead: 0,
-              nextLine: null,
-              eof: true,
-              truncated: false,
-              content: "",
-            };
-            return okResult("", payload);
-          }
-
-          const requestedMaxLines = args.limit ?? args.maxLines;
-          const defaultLineCount = requestedMaxLines !== undefined ? Number(requestedMaxLines) : 600;
-          const defaultEnd =
-            args.endLine !== undefined
-              ? Number(args.endLine)
-              : startLine + defaultLineCount - 1;
-          const maxLineCap = Math.min(2000, Math.max(1, requestedMaxLines !== undefined ? Number(requestedMaxLines) : 2000));
-          const requestedEnd = Math.min(totalLines, Math.max(startLine - 1, defaultEnd));
-          const cappedEnd = Math.min(requestedEnd, startLine + maxLineCap - 1);
-
-          // Default to numbered lines when using DSH/Codex offset/limit pagination unless explicitly disabled.
-          const useLineNumbers =
-            args.withLineNumbers !== undefined
-              ? Boolean(args.withLineNumbers)
-              : args.offset !== undefined || args.limit !== undefined;
-
-          const selected = [];
-          let byteCount = 0;
-          let truncatedByBytes = false;
-          let lineTruncated = false;
-          let actualEnd = startLine - 1;
-
-          for (let lineNum = startLine; lineNum <= cappedEnd; lineNum += 1) {
-            const lineText = allLines[lineNum - 1] ?? "";
-            const formatted = useLineNumbers ? `${lineNum}: ${lineText}` : lineText;
-            const additionBytes = Buffer.byteLength(selected.length > 0 ? `\n${formatted}` : formatted, "utf8");
-            if (byteCount + additionBytes > byteLimit) {
-              if (selected.length > 0) {
-                truncatedByBytes = true;
-                break;
-              }
-              selected.push(sliceUtf8ToBytes(formatted, byteLimit));
-              truncatedByBytes = true;
-              lineTruncated = true;
-              actualEnd = lineNum;
-              break;
-            }
-            selected.push(formatted);
-            byteCount += additionBytes;
-            actualEnd = lineNum;
-          }
-
-          const content = selected.join("\n");
-          const eof = !lineTruncated && actualEnd >= totalLines;
-          const truncated = truncatedByBytes || actualEnd < totalLines;
-          const payload = {
-            path: filePath,
-            encoding: "utf8",
-            size: info.size,
-            totalLines,
-            startLine,
-            endLine: Math.max(0, actualEnd),
-            linesRead: selected.length,
-            bytesRead: Buffer.byteLength(content, "utf8"),
-            nextLine: eof ? null : (lineTruncated ? actualEnd : actualEnd + 1),
-            eof,
-            truncated,
-            ...(lineTruncated ? { lineTruncated: true } : {}),
-            content,
-          };
-          return okResult(content, payload);
-        }
-
-        const byteOffset = Math.max(0, Number(args.byteOffset ?? args.offset ?? 0) || 0);
-        if (byteOffset >= info.size) {
-          const payload = {
-            path: filePath,
-            encoding,
-            size: info.size,
-            byteOffset,
-            bytesRead: 0,
-            nextOffset: info.size,
-            eof: true,
-            truncated: false,
-            content: "",
-          };
-          return okResult("", payload);
-        }
-
-        const readSize = Math.min(info.size - byteOffset, byteLimit);
-        const handle = await open(filePath, "r");
-        let buf;
-        try {
-          buf = Buffer.alloc(readSize);
-          const { bytesRead } = await handle.read(buf, 0, readSize, byteOffset);
-          buf = buf.subarray(0, bytesRead);
-        } finally {
-          await handle.close();
-        }
-        const content = buf.toString(encoding);
-        const nextOffset = byteOffset + buf.length;
-        const eof = nextOffset >= info.size;
-        const payload = {
-          path: filePath,
-          encoding,
-          size: info.size,
-          byteOffset,
-          bytesRead: buf.length,
-          nextOffset,
-          eof,
-          truncated: !eof,
-          content,
-        };
-        return okResult(content, payload);
+        const { payload } = await readFileCore(config, args);
+        return okResult(payload.content, payload);
       },
     },
     {
@@ -470,35 +1166,7 @@ export function createFilesystemTools({ config, auth }) {
       _meta: toolMeta("Writing local file", "Local file write finished", CONTROL_SECURITY_SCHEMES),
       async handler(args, { authContext }) {
         auth.requireCapability("ALLOW_WRITES", config.state.allowWrites, args.control_pin, authContext);
-        if (!args.path || typeof args.path !== "string") {
-          throw new Error("path is required.");
-        }
-        const mode = args.mode || "overwrite";
-        const encoding = args.encoding === "base64" ? "base64" : "utf8";
-        const filePath = await config.resolveAllowedPath(args.path, { mustExist: false });
-        await mkdir(path.dirname(filePath), { recursive: true });
-
-        const rawContent = String(args.content ?? "");
-        const buffer =
-          encoding === "base64"
-            ? Buffer.from(rawContent.replace(/\s+/g, ""), "base64")
-            : Buffer.from(rawContent, "utf8");
-
-        if (mode === "append") {
-          await appendFile(filePath, buffer);
-        } else {
-          await writeFile(filePath, buffer, { flag: mode === "create" ? "wx" : "w" });
-        }
-
-        const info = await stat(filePath);
-        const payload = {
-          path: filePath,
-          mode,
-          encoding,
-          bytesWritten: buffer.length,
-          totalSize: info.size,
-          sha256: sha256Buffer(buffer),
-        };
+        const payload = await writeFileCore(config, args);
         return okResult(JSON.stringify(payload), payload);
       },
     },
@@ -518,17 +1186,7 @@ export function createFilesystemTools({ config, auth }) {
             type: "array",
             minItems: 1,
             maxItems: 50,
-            items: {
-              type: "object",
-              properties: {
-                old_string: { type: "string", minLength: 1 },
-                new_string: { type: "string" },
-                replace_all: { type: "boolean" },
-                expected_replacements: { type: "integer", minimum: 1 },
-              },
-              required: ["old_string", "new_string"],
-              additionalProperties: false,
-            },
+            items: EDIT_ITEM_SCHEMA,
           },
           startLine: { type: "integer", minimum: 1 },
           endLine: { type: "integer", minimum: 0 },
@@ -543,119 +1201,8 @@ export function createFilesystemTools({ config, auth }) {
       _meta: toolMeta("Editing local file", "Local file edit finished", CONTROL_SECURITY_SCHEMES),
       async handler(args, { authContext }) {
         auth.requireCapability("ALLOW_WRITES", config.state.allowWrites, args.control_pin, authContext);
-        const filePath = await config.resolveAllowedPath(args.path, { mustExist: true });
-        const info = await stat(filePath);
-        if (!info.isFile()) {
-          throw new Error(`Target "${filePath}" is not a regular file.`);
-        }
-        if (info.size > MAX_LINE_READ_FILE_BYTES) {
-          throw new Error(`File size (${info.size} bytes) exceeds edit_file limit (${MAX_LINE_READ_FILE_BYTES} bytes).`);
-        }
-
-        const original = await readFile(filePath, "utf8");
-        const eol = detectEol(original);
-        const totalLinesBefore = original === "" ? 0 : original.replace(/\r\n/g, "\n").split("\n").length;
-        let updated = original;
-        let totalReplacements = 0;
-        let editsApplied = 0;
-
-        if (args.startLine !== undefined) {
-          if (args.content === undefined) {
-            throw new Error("content is required when using startLine/endLine replacement.");
-          }
-          const normalized = original.replace(/\r\n/g, "\n");
-          const hadTrailingNewline = normalized.endsWith("\n");
-          const lines = normalized === "" ? [] : normalized.split("\n");
-          if (hadTrailingNewline) lines.pop();
-
-          const startLine = Number(args.startLine);
-          const endLine = args.endLine !== undefined ? Number(args.endLine) : startLine;
-          if (startLine < 1 || startLine > lines.length + 1) {
-            throw new Error(`startLine (${startLine}) is out of range (1..${lines.length + 1}).`);
-          }
-          if (endLine > lines.length) {
-            throw new Error(`endLine (${endLine}) exceeds total lines (${lines.length}).`);
-          }
-
-          const replacementRaw = String(args.content).replace(/\r\n/g, "\n");
-          const replacementLines = replacementRaw === "" ? [] : replacementRaw.split("\n");
-          if (replacementLines.length > 0 && replacementRaw.endsWith("\n")) {
-            replacementLines.pop();
-          }
-
-          const deleteCount = endLine >= startLine ? endLine - startLine + 1 : 0;
-          lines.splice(startLine - 1, deleteCount, ...replacementLines);
-          updated = lines.length === 0 ? "" : lines.join(eol) + (hadTrailingNewline ? eol : "");
-          totalReplacements = 1;
-          editsApplied = 1;
-        } else {
-          const editList = Array.isArray(args.edits)
-            ? args.edits
-            : args.old_string !== undefined
-              ? [
-                  {
-                    old_string: args.old_string,
-                    new_string: args.new_string ?? "",
-                    replace_all: Boolean(args.replace_all),
-                    expected_replacements: args.expected_replacements,
-                  },
-                ]
-              : [];
-
-          if (editList.length === 0) {
-            throw new Error("Provide old_string/new_string, edits[], or startLine/content.");
-          }
-
-          for (let i = 0; i < editList.length; i += 1) {
-            const item = editList[i];
-            if (!item.old_string) {
-              throw new Error(`Edit #${i + 1} has an empty old_string.`);
-            }
-            const needle = normalizeToEol(item.old_string, eol);
-            const replacement = normalizeToEol(item.new_string ?? "", eol);
-            const matches = findAllOccurrences(updated, needle);
-
-            if (matches.length === 0) {
-              throw new Error(`Edit #${i + 1}: old_string not found in "${filePath}".`);
-            }
-            if (item.expected_replacements !== undefined && matches.length !== item.expected_replacements) {
-              const linesList = matches.slice(0, 5).map(pos => offsetToLineNumber(updated, pos)).join(", ");
-              throw new Error(
-                `Edit #${i + 1}: expected ${item.expected_replacements} occurrence(s), found ${matches.length} (lines: ${linesList}).`
-              );
-            }
-            if (!item.replace_all && item.expected_replacements === undefined && matches.length > 1) {
-              const linesList = matches.slice(0, 5).map(pos => offsetToLineNumber(updated, pos)).join(", ");
-              throw new Error(
-                `Edit #${i + 1}: old_string matched ${matches.length} times (lines: ${linesList}). Provide more context or set replace_all: true.`
-              );
-            }
-
-            updated = item.replace_all || (item.expected_replacements && item.expected_replacements > 1)
-              ? updated.split(needle).join(replacement)
-              : updated.replace(needle, () => replacement);
-            totalReplacements += matches.length;
-            editsApplied += 1;
-          }
-        }
-
-        const dryRun = Boolean(args.dryRun);
-        if (!dryRun) {
-          await writeFile(filePath, updated, "utf8");
-        }
-        const totalLinesAfter = updated === "" ? 0 : updated.replace(/\r\n/g, "\n").split("\n").length;
-        const diff = buildCompactDiff(original, updated, filePath);
-        const payload = {
-          ok: true,
-          path: filePath,
-          dryRun,
-          editsApplied,
-          replacements: totalReplacements,
-          totalLinesBefore,
-          totalLinesAfter,
-          diff,
-        };
-        return okResult(diff || JSON.stringify(payload), payload);
+        const { payload } = await editFileCore(config, args);
+        return okResult(payload.diff || JSON.stringify(payload), payload);
       },
     },
     {
@@ -684,6 +1231,32 @@ export function createFilesystemTools({ config, auth }) {
           resolvePath: (candidate, opts) => config.resolveAllowedPath(candidate, opts),
         });
         return okResult(JSON.stringify(payload), payload);
+      },
+    },
+    {
+      name: "batch_files",
+      title: "Batch file operations",
+      description:
+        "Batch read/write/edit/stat/list multiple files in ONE call (max 50 ops, sequential, not atomic). Prefer over repeated single-file calls; use apply_patch for atomic multi-file patches.",
+      inputSchema: BATCH_FILES_INPUT_SCHEMA,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false },
+      _meta: {
+        ...toolMeta("Running batch file operations", "Batch file operations finished", CONTROL_SECURITY_SCHEMES),
+        "localmcp/accessTier": { default: "read", escalatesOn: ["write", "edit"] },
+      },
+      auditSummary: summarizeBatchForAudit,
+      async handler(args, { authContext }) {
+        const operations = validateBatchArgs(args);
+        const access = resolveBatchFilesAccess(operations);
+        if (access.needsRead) auth.requireReadAuth(authContext);
+        if (access.needsWrite) {
+          auth.requireCapability("ALLOW_WRITES", config.state.allowWrites, args.control_pin, authContext);
+        }
+        const summary = await executeBatchOperations(config, operations, {
+          continueOnError: args.continueOnError !== false,
+          dryRun: Boolean(args.dryRun),
+        });
+        return okResult(renderBatchText(summary), summary);
       },
     },
     {
@@ -726,25 +1299,7 @@ export function createFilesystemTools({ config, auth }) {
 
         if (action === "stat") {
           auth.requireReadAuth(authContext);
-          const resolved = await config.resolveAllowedPath(args.path, { mustExist: false, accessMode: "read" });
-          if (!(await pathExists(resolved))) {
-            const payload = { ok: true, action, path: resolved, exists: false };
-            return okResult(JSON.stringify(payload, null, 2), payload);
-          }
-          const real = await config.resolveAllowedPath(args.path, { mustExist: true, accessMode: "read" });
-          const info = await stat(real);
-          const type = info.isDirectory() ? "directory" : info.isFile() ? "file" : "other";
-          const payload = {
-            ok: true,
-            action,
-            path: real,
-            exists: true,
-            type,
-            size: info.size,
-            mtimeMs: Math.round(info.mtimeMs),
-            mtimeIso: info.mtime.toISOString(),
-            ...(info.isFile() && info.size <= MAX_STAT_HASH_BYTES ? { sha256: await sha256File(real) } : {}),
-          };
+          const payload = await statPathCore(config, args);
           return okResult(JSON.stringify(payload, null, 2), payload);
         }
 

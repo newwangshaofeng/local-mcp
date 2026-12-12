@@ -32,4 +32,9 @@ contextBridge.exposeInMainWorld("mcpDesktop", {
     ipcRenderer.on("mcp-desktop:window-activity", handler);
     return () => ipcRenderer.removeListener("mcp-desktop:window-activity", handler);
   },
+  onTaskEvent: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("mcp-desktop:task-event", handler);
+    return () => ipcRenderer.removeListener("mcp-desktop:task-event", handler);
+  },
 });

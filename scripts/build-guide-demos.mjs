@@ -83,7 +83,6 @@ MOCK_INIT = """
       ALLOW_GUI: true,
       ALLOW_AGENTS: true
     },
-    communityPrompt: { shouldShow: false, totalToolCalls: 12 },
     updateInfo: { currentVersion: '0.2.2', hasUpdate: false },
     settings: {
       language: lang,

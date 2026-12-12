@@ -44,6 +44,8 @@ const OFFICIAL_INSTALL_HINTS = Object.freeze({
   kiro: "请先安装 Kiro 桌面端并打开窗口。",
   kimi: "请先安装 Kimi CLI（如 `npm i -g @moonshot-ai/kimi-code` 或 `curl -LsSf https://code.kimi.com/install.sh | bash`）以启用标准 ACP 调度。",
   "qwen-code": "请先安装 Qwen Code CLI（如 `npm i -g @qwen-code/qwen-code`）以启用标准 ACP 调度。",
+  droid:
+    "请先安装 Factory Droid CLI（Windows：`irm https://app.factory.ai/cli/windows | iex`；macOS/Linux：`curl -fsSL https://app.factory.ai/cli | sh`）以启用标准 ACP 调度。",
 });
 
 function readJsonSafe(filePath) {
@@ -1097,6 +1099,37 @@ export function inspectOpenCodeAuth({ home = os.homedir(), env = process.env } =
   return { loggedIn: false, reason: "no_credentials" };
 }
 
+export function inspectDroidAuth({ home = os.homedir(), env = process.env } = {}) {
+  if (hasNonEmptyString(env?.FACTORY_API_KEY)) {
+    return { loggedIn: true, reason: "env_api_key" };
+  }
+
+  const factoryDir = hasNonEmptyString(env?.FACTORY_HOME_OVERRIDE)
+    ? path.join(resolveUserPath(env.FACTORY_HOME_OVERRIDE, home), ".factory")
+    : path.join(home, ".factory");
+
+  for (const fname of ["auth.v2.file", "auth.v2.keyring", "auth.json"]) {
+    const authPath = path.join(factoryDir, fname);
+    if (!existsSync(authPath)) continue;
+    const raw = readTextSafe(authPath).trim();
+    if (raw.length > 0 && raw !== "{}" && raw !== "[]") {
+      return { loggedIn: true, reason: "auth_file" };
+    }
+  }
+
+  const settings = readJsonSafe(path.join(factoryDir, "settings.json"));
+  if (settings && typeof settings === "object" && Array.isArray(settings.customModels)) {
+    const hasByok = settings.customModels.some(
+      (m) => m && typeof m === "object" && (hasNonEmptyString(m.apiKey) || hasNonEmptyString(m.api_key))
+    );
+    if (hasByok) {
+      return { loggedIn: true, reason: "byok_custom_model" };
+    }
+  }
+
+  return { loggedIn: false, reason: "no_credentials" };
+}
+
 export function inspectGeminiAuth({ home = os.homedir(), env = process.env } = {}) {
   if (
     hasNonEmptyString(env?.GEMINI_API_KEY) ||
@@ -1224,6 +1257,7 @@ const DESKTOP_OPEN_LABELS = Object.freeze({
   gemini: "Gemini",
   kimi: "Kimi",
   "qwen-code": "Qwen Code",
+  droid: "Droid",
 });
 
 export function isBlockingAvailabilityIssue(issue) {
@@ -1315,6 +1349,7 @@ export function evaluateEngineAvailability(
     workbuddyAuth,
     opencodeAuth,
     geminiAuth,
+    droidAuth,
     skipLiveAuthCommand = false,
   } = {}
 ) {
@@ -1468,6 +1503,21 @@ export function evaluateEngineAvailability(
       return {
         issue: ISSUE_CODES.NOT_LOGGED_IN,
         nextStep: `Gemini CLI 尚未登录，请先交互运行 ${loginCmd} 完成登录，或配置环境变量 GEMINI_API_KEY。`,
+      };
+    }
+    if (onPath === false) {
+      return buildNotOnPathHint(probe.engine, bin);
+    }
+    return { issue: null, nextStep: "" };
+  }
+
+  if (engine === "droid" && bin) {
+    const auth = droidAuth || inspectDroidAuth({ home, env });
+    if (!auth.loggedIn) {
+      const loginCmd = onPath ? "droid" : `"${bin}"`;
+      return {
+        issue: ISSUE_CODES.NOT_LOGGED_IN,
+        nextStep: `Factory Droid CLI 尚未登录，请先运行 ${loginCmd}（在交互界面执行 /login）或配置环境变量 FACTORY_API_KEY。`,
       };
     }
     if (onPath === false) {

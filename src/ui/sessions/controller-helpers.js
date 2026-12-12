@@ -7,6 +7,7 @@ import { buildFastDshIndexEntries } from "../session-index.js";
 import { loadAntigravitySessionDetail } from "./antigravity.js";
 import { loadClaudeSessionDetail } from "./claude.js";
 import { loadCodexSessionDetail } from "./codex.js";
+import { loadDroidSessionDetail } from "./droid.js";
 import { loadDshSessionDetail } from "./dsh.js";
 import { loadGeminiSessionDetail } from "./gemini.js";
 import { MAX_SESSIONS_PER_ENGINE, normalizeToolStep } from "./io-cache.js";
@@ -88,6 +89,7 @@ export function buildAcpRawItems(acpEvents, taskCwd) {
           name: diffObj ? "edit_file" : ev.name || "acp_tool",
           arguments: args,
           output: ev.output || "",
+          ...(typeof ev.exitCode === "number" ? { exitCode: ev.exitCode } : {}),
           status: ev.status === "error" ? "error" : ev.status === "running" ? "running" : "ok",
           isError: ev.status === "error",
           time: ev.timestamp || "",
@@ -106,7 +108,14 @@ export function buildAcpRawItems(acpEvents, taskCwd) {
 export function attachReplyCapabilities(items, probeMap, registered) {
   for (const item of items) {
     const p = probeMap.get(item.engine);
-    if (item.transport === "acp") {
+    if (item.engine === "droid") {
+      const droidReady = Boolean(p?.available || p?.acpSupported);
+      item.canReply = droidReady;
+      item.acpSupported = Boolean(p?.acpSupported || item.acpSupported);
+      item.foregroundPush = false;
+      item.queueSupported = droidReady;
+      item.transport = "acp";
+    } else if (item.transport === "acp") {
       item.canReply = true;
       item.acpSupported = true;
       item.foregroundPush = false;
@@ -434,6 +443,7 @@ export function loadFullParsedDetailByEngine(
   if (engine === "dsh") return loadDshSessionDetail(homeDir, sid, existing, { collabCtx });
   if (engine === "antigravity") return loadAntigravitySessionDetail(homeDir, sid, existing, { collabCtx, tailOnly, tailLimit, allowIncremental });
   if (engine === "claude") return loadClaudeSessionDetail(homeDir, sid, existing, { collabCtx, tailOnly, tailLimit, allowIncremental });
+  if (engine === "droid") return loadDroidSessionDetail(homeDir, sid, existing, { collabCtx, tailOnly, tailLimit, allowIncremental });
   if (engine === "opencode") return loadOpenCodeSessionDetail(homeDir, sid, existing, { collabCtx });
   if (engine === "zcode") return loadZCodeSessionDetail(homeDir, sid, existing, { collabCtx });
   if (engine === "gemini") return loadGeminiSessionDetail(homeDir, sid, existing);

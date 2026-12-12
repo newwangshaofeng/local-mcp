@@ -6,7 +6,7 @@ import { ICON_CLS, ICON_SIZE, ICON_STROKE, ICON_STROKE_BRAND } from "./lib/icons
 import "./styles.css";
 
 const desktopApi = typeof window !== "undefined" ? window.mcpDesktop : null;
-const RELEASE_URL = "https://github.com/ssesweb/local-mcp/releases/latest";
+const RELEASE_URL = "https://github.com/newwangshaofeng/local-mcp/releases/latest";
 
 function detectIsMac() {
   if (desktopApi?.platform) return desktopApi.platform === "darwin";
@@ -18,9 +18,9 @@ function detectIsMac() {
 
 function defaultCliRepairCmd(isMac) {
   if (isMac) {
-    return "curl -fsSL https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.sh | bash";
+    return "curl -fsSL https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.sh | bash";
   }
-  return "irm https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.ps1 | iex";
+  return "irm https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.ps1 | iex";
 }
 
 class DesktopErrorBoundary extends React.Component {

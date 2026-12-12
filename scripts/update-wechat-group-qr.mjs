@@ -183,7 +183,6 @@ async function main() {
       groupName: "LocalMCP",
       updatedAt,
       expiresAt,
-      fallbackWechat: "Quiet_Phoenix",
     };
     writeFileSync(outMeta, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
 

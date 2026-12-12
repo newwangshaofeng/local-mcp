@@ -65,14 +65,11 @@ const CLOUDFLARE_AUTO_PROBE_TIMEOUT_MS = 7000;
 const CLOUDFLARE_PROTOCOL_PREF_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const UPDATE_SOURCES = [
-  "https://api.github.com/repos/ssesweb/local-mcp/releases/latest",
-  "https://raw.githubusercontent.com/ssesweb/local-mcp/main/version.json",
-  "https://cdn.jsdelivr.net/gh/ssesweb/local-mcp@main/version.json",
+  "https://api.github.com/repos/newwangshaofeng/local-mcp/releases/latest",
+  "https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/version.json",
+  "https://cdn.jsdelivr.net/gh/newwangshaofeng/local-mcp@main/version.json",
 ];
 
-const COMMUNITY_QQ_GROUP = "801123215";
-const COMMUNITY_PROMPT_MILESTONES = [5, 50, 200, 1000];
-const COMMUNITY_PROMPT_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 const STICKY_PORT_MIN = 20000;
 const STICKY_PORT_MAX = 45000;
 
@@ -1437,8 +1434,8 @@ class RuntimeManager extends EventEmitter {
 
   getTrustedReleaseHostRegex() {
     return this.allowLoopbackPatchForTests
-      ? /^https?:\/\/(127\.0\.0\.1:\d+\/|github\.com\/ssesweb\/local-mcp\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i
-      : /^https:\/\/(github\.com\/ssesweb\/local-mcp\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i;
+      ? /^https?:\/\/(127\.0\.0\.1:\d+\/|github\.com\/newwangshaofeng\/local-mcp\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i
+      : /^https:\/\/(github\.com\/newwangshaofeng\/local-mcp\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i;
   }
 
   async fetchContentLengthHead(url, timeoutMs = 3500, signal = null) {
@@ -2590,7 +2587,7 @@ class RuntimeManager extends EventEmitter {
       frpSubdomain: "",
       frpPublicUrl: "",
       autoConnect: false,
-      autoUpdate: true,
+      autoUpdate: false,
       updatePolicy: DEFAULT_UPDATE_POLICY,
       notifyAgentOnUpdate: true,
       autoScanDrives: true,
@@ -2607,10 +2604,6 @@ class RuntimeManager extends EventEmitter {
       launchCount: 0,
       everConnected: false,
       totalToolCalls: 0,
-      communityPromptDismissed: false,
-      communityPromptSnoozeUntil: 0,
-      communityPromptSnoozedLaunch: 0,
-      communityPromptSnoozedCalls: 0,
       onboardingDismissed: false,
       copySecurityAcked: false,
       trayLightweightNotified: false,
@@ -2868,7 +2861,6 @@ class RuntimeManager extends EventEmitter {
       "silentStartup",
       "lightweightModeOnClose",
       "rotateKeyEachSession",
-      "communityPromptDismissed",
       "onboardingDismissed",
       "copySecurityAcked",
       "trayLightweightNotified",
@@ -3088,9 +3080,8 @@ class RuntimeManager extends EventEmitter {
       rest.autoUpdate = isAutoUpdateEnabledForPolicy(nextPolicy);
       delete rest.policy;
     } else if (rest.autoUpdate !== undefined) {
-      const nextAuto = Boolean(rest.autoUpdate);
-      rest.autoUpdate = nextAuto;
-      rest.updatePolicy = nextAuto ? "auto_hot_notify_restart" : "notify_only";
+      rest.autoUpdate = false;
+      rest.updatePolicy = "notify_only";
     }
     if (rest.notifyAgentOnUpdate !== undefined) {
       rest.notifyAgentOnUpdate = Boolean(rest.notifyAgentOnUpdate);
@@ -3442,52 +3433,6 @@ class RuntimeManager extends EventEmitter {
     return count;
   }
 
-  getCommunityPromptState(now = Date.now()) {
-    const totalToolCalls = Number(this.settings.totalToolCalls) || 0;
-    const launchCount = Number(this.settings.launchCount) || 0;
-    const everConnected = Boolean(this.settings.everConnected);
-    const dismissed = Boolean(this.settings.communityPromptDismissed);
-    const snoozeUntil = Number(this.settings.communityPromptSnoozeUntil) || 0;
-    const snoozedCalls = Number(this.settings.communityPromptSnoozedCalls) || 0;
-
-    let highestMilestone = 0;
-    for (const m of COMMUNITY_PROMPT_MILESTONES) {
-      if (totalToolCalls >= m) highestMilestone = m;
-    }
-
-    let shouldShow = false;
-    if (!dismissed && highestMilestone > 0) {
-      const crossedNewMilestone = snoozedCalls < highestMilestone;
-      shouldShow = crossedNewMilestone || now >= snoozeUntil;
-    }
-    return {
-      shouldShow,
-      totalToolCalls,
-      launchCount,
-      everConnected,
-      dismissed,
-      snoozeUntil,
-      milestone: highestMilestone,
-      qqGroup: COMMUNITY_QQ_GROUP,
-    };
-  }
-
-  respondCommunityPrompt(action, now = Date.now()) {
-    if (action === "dismiss") {
-      this.saveSettings({ communityPromptDismissed: true });
-    } else if (action === "snooze") {
-      this.saveSettings({
-        communityPromptSnoozeUntil: now + COMMUNITY_PROMPT_SNOOZE_MS,
-        communityPromptSnoozedLaunch: Number(this.settings.launchCount) || 0,
-        communityPromptSnoozedCalls: Number(this.settings.totalToolCalls) || 0,
-      });
-    } else {
-      throw new Error(`Unsupported community prompt action: ${action}`);
-    }
-    this.emitState();
-    return this.getSnapshot();
-  }
-
   getSnapshot() {
     const unified = buildUnifiedUpdateState({
       raw: this.updateInfo,
@@ -3534,7 +3479,6 @@ class RuntimeManager extends EventEmitter {
             (!this.hasBundledCuaDriver() || (this.mode === "installed" && isLegacyProgramFilesInstall()))
         ),
       },
-      communityPrompt: this.getCommunityPromptState(),
       performance: this.getPerformanceInfo(),
       tunnelWatchdog: {
         active: Boolean(this.tunnelWatchdogTimer || this.tunnelWatchdogInFlight),
@@ -4372,23 +4316,6 @@ class RuntimeManager extends EventEmitter {
             upgradeInfo,
             message:
               "检测到磁盘 src/ 存在未重载的本地代码改动（reloadRequired=true）。为防止覆盖本地定制代码，已拦截覆盖升级；如需重载本地代码请调用 action='reload'，确需强制覆盖远端版本请传入 force=true。",
-          });
-          return;
-        }
-        if (this.settings.autoUpdate === false) {
-          reply(true, {
-            ok: false,
-            updated: false,
-            blocked: true,
-            requiresForce: true,
-            reason: "auto_update_disabled",
-            mode: "desktop-ipc",
-            ...upgradeInfo,
-            mcpRuntime: msg.mcpRuntime || null,
-            updateInfo: upgradeInfo,
-            upgradeInfo,
-            message:
-              "当前已禁用自动更新（autoUpdate=false）。为防止意外覆盖本地配置或改动，未直接执行升级；如确认要应用远端更新，请传入 force=true 调用 action='apply'。",
           });
           return;
         }
@@ -6765,13 +6692,13 @@ class RuntimeManager extends EventEmitter {
           if (!raw) return;
           try {
             const event = JSON.parse(raw);
-            if (event.tool) {
-              const prevShow = this.getCommunityPromptState().shouldShow;
+            if (event.type === "task_event") {
+              this.emit("task-event", event.event || event);
+            } else if (event.tool) {
               const nextCalls = (Number(this.settings.totalToolCalls) || 0) + 1;
               this.settings.totalToolCalls = nextCalls;
               if (
                 nextCalls <= 5 ||
-                COMMUNITY_PROMPT_MILESTONES.includes(nextCalls) ||
                 nextCalls % 5 === 0
               ) {
                 try {
@@ -6779,9 +6706,6 @@ class RuntimeManager extends EventEmitter {
                 } catch {}
               }
               this.emit("audit-event", event);
-              if (!prevShow && this.getCommunityPromptState().shouldShow) {
-                this.emitState();
-              }
             }
           } catch {}
         });
@@ -7376,6 +7300,183 @@ class RuntimeManager extends EventEmitter {
     }
     const overview = await service.getOverview({ forceRefresh: Boolean(forceRefresh) });
     return { ok: true, ...overview };
+  }
+
+  _canReachBackendUi() {
+    return Boolean(this.phase === "connected" && this.sessionPort && this.sessionSecret);
+  }
+
+  async _fetchBackendUiJson(reqPath, { method = "GET", body = null, timeoutMs = 10000 } = {}) {
+    if (!this._canReachBackendUi()) {
+      throw new Error("LocalMCP service is not connected.");
+    }
+    const headers = {
+      "x-secret-key": this.sessionSecret,
+    };
+    const init = {
+      method,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    };
+    if (body !== null && method !== "GET" && method !== "HEAD") {
+      headers["content-type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const res = await fetch(`http://127.0.0.1:${this.sessionPort}${reqPath}`, init);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async listTasks(query = {}) {
+    const qs = new URLSearchParams();
+    if (query.engine && query.engine !== "all") qs.set("engine", String(query.engine));
+    if (query.status && query.status !== "all") qs.set("status", String(query.status));
+    if (query.project && query.project !== "all") qs.set("project", String(query.project));
+    if (query.q) qs.set("q", String(query.q));
+    if (query.completedLimit) qs.set("completedLimit", String(query.completedLimit));
+    if (query.failedLimit) qs.set("failedLimit", String(query.failedLimit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+
+    if (this._canReachBackendUi()) {
+      try {
+        const data = await this._fetchBackendUiJson(`/api/ui/tasks${suffix}`, { timeoutMs: 5000 });
+        return { ...data, liveConnected: true };
+      } catch {
+        // Fallback to direct disk read if backend is momentarily reloading
+      }
+    }
+    const { listDiskBoardTasks } = await this.importAppModule("src", "ui", "task-board.js");
+    const disk = listDiskBoardTasks({
+      baseDir: this.artifactDir,
+      engine: query.engine || "",
+      status: query.status || "",
+      project: query.project || "",
+      q: query.q || "",
+      completedLimit: Number(query.completedLimit) || 20,
+      failedLimit: Number(query.failedLimit) || 20,
+    });
+    return { ...disk, liveConnected: false };
+  }
+
+  async getTaskDetail(taskId, opts = {}) {
+    const cleanId = String(taskId || "").trim();
+    if (!cleanId) throw new Error("Missing taskId");
+    const qs = new URLSearchParams();
+    if (opts.outputCursor !== undefined && opts.outputCursor !== null && opts.outputCursor !== "") {
+      qs.set("outputCursor", String(opts.outputCursor));
+    }
+    if (opts.maxChars) qs.set("maxChars", String(opts.maxChars));
+    if (opts.refresh) qs.set("refresh", "1");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+
+    if (this._canReachBackendUi()) {
+      try {
+        const data = await this._fetchBackendUiJson(`/api/ui/tasks/${encodeURIComponent(cleanId)}${suffix}`, {
+          timeoutMs: 6000,
+        });
+        return { ...data, liveConnected: true };
+      } catch (err) {
+        if (/not found/i.test(String(err?.message || ""))) {
+          throw err;
+        }
+      }
+    }
+    const { readDiskTaskDetail } = await this.importAppModule("src", "ui", "task-board.js");
+    const disk = readDiskTaskDetail({
+      baseDir: this.artifactDir,
+      taskId: cleanId,
+      outputCursor: opts.outputCursor,
+      maxChars: Number(opts.maxChars) || 16000,
+    });
+    if (!disk) throw new Error("Task not found");
+    return { ...disk, liveConnected: false };
+  }
+
+  async cancelTask(taskId, { message = "Cancelled from Task Board" } = {}) {
+    const cleanId = String(taskId || "").trim();
+    if (!cleanId) throw new Error("Missing taskId");
+    return await this._fetchBackendUiJson(`/api/ui/tasks/${encodeURIComponent(cleanId)}/cancel`, {
+      method: "POST",
+      body: { message },
+      timeoutMs: 12000,
+    });
+  }
+
+  async respondTaskPermission(taskId, payload = {}) {
+    const cleanId = String(taskId || "").trim();
+    if (!cleanId) throw new Error("Missing taskId");
+    return await this._fetchBackendUiJson(`/api/ui/tasks/${encodeURIComponent(cleanId)}/permission`, {
+      method: "POST",
+      body: {
+        requestId: String(payload.requestId || ""),
+        optionId: String(payload.optionId || ""),
+        ...(typeof payload.allow === "boolean" ? { allow: payload.allow } : {}),
+        ...(payload.cancelled ? { cancelled: true } : {}),
+        ...(payload.message ? { message: String(payload.message) } : {}),
+      },
+      timeoutMs: 12000,
+    });
+  }
+
+  async dispatchTask(payload = {}) {
+    return await this._fetchBackendUiJson("/api/ui/tasks/dispatch", {
+      method: "POST",
+      body: {
+        engine: String(payload.engine || "auto").trim(),
+        prompt: String(payload.prompt || "").trim(),
+        ...(payload.title ? { title: String(payload.title).trim() } : {}),
+        ...(payload.cwd ? { cwd: String(payload.cwd).trim() } : {}),
+        ...(payload.project ? { project: String(payload.project).trim() } : {}),
+        ...(payload.model ? { model: String(payload.model).trim() } : {}),
+        ...(payload.effort ? { effort: String(payload.effort).trim() } : {}),
+        newSession: payload.newSession !== false,
+        fromAgent: "desktop-ui",
+      },
+      timeoutMs: 30000,
+    });
+  }
+
+  async getTaskDispatchOptions() {
+    let engines = [];
+    let projects = [];
+    if (this._canReachBackendUi()) {
+      try {
+        const boot = await this._fetchBackendUiJson("/api/ui/bootstrap?limit=1", { timeoutMs: 5000 });
+        if (Array.isArray(boot?.engines)) engines = boot.engines;
+        if (Array.isArray(boot?.projects)) projects = boot.projects;
+      } catch {}
+    }
+    if (engines.length === 0) {
+      try {
+        const tools = await this.discoverLocalTools();
+        engines = (tools?.catalogRows || [])
+          .filter((r) => Boolean(r.engine))
+          .map((r) => ({
+            engine: r.engine,
+            installed: Boolean(r.installedProgram),
+            available: Boolean(r.installedProgram),
+          }));
+      } catch {}
+    }
+    const roots = Array.isArray(this.settings?.allowedRoots) ? this.settings.allowedRoots : [];
+    const seen = new Set(projects.map((p) => String(p?.path || "").toLowerCase()));
+    for (const rootPath of roots) {
+      const clean = String(rootPath || "").trim();
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      seen.add(clean.toLowerCase());
+      projects.push({ name: path.basename(clean) || clean, path: clean, engines: [] });
+    }
+    return {
+      ok: true,
+      liveConnected: this._canReachBackendUi(),
+      allowAgents: Boolean(this.settings?.permissions?.ALLOW_AGENTS),
+      engines,
+      projects,
+      allowedRoots: roots,
+    };
   }
 
   readLogsPage(source = "audit", limit = 300) {

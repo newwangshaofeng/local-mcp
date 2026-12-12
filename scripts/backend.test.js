@@ -1,4 +1,4 @@
-﻿import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 import assert from "node:assert/strict";
@@ -950,56 +950,12 @@ test("mesh links are selective and collisions preserve unrelated skills", async 
   assert.equal(await readFile(path.join(conflict, "SKILL.md"), "utf8"), "user skill");
 });
 
-test("community prompt ignores 1st/2nd launch with 0-4 calls, triggers strictly at 5/50/200/1000 call milestones, snoozes 3 days, and generates 36-char UUID secrets", async t => {
+test("default random secret is a standard 36-char UUID", async t => {
   const dir = await temporary(t);
   const manager = new RuntimeManager(root, { dataDir: dir });
   try {
-    // Default random secret is now a standard 36-char UUID
     assert.match(manager.settings.persistedSecretKey, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
-
     await manager.initialize();
-    assert.equal(manager.getCommunityPromptState(1000).shouldShow, false);
-
-    // Connecting and relaunching with < 5 calls must NOT show prompt
-    manager.saveSettings({ everConnected: true, totalToolCalls: 4 });
-    assert.equal(manager.getCommunityPromptState(1000).shouldShow, false);
-    await manager.initialize();
-    assert.equal(manager.getCommunityPromptState(1000).shouldShow, false);
-
-    // 1st milestone: 5 calls
-    manager.saveSettings({ totalToolCalls: 5 });
-    const at5 = manager.getCommunityPromptState(1000);
-    assert.equal(at5.shouldShow, true);
-    assert.equal(at5.milestone, 5);
-    assert.equal(at5.qqGroup, "801123215");
-
-    manager.respondCommunityPrompt("snooze", 1000);
-    const threeDays = 3 * 24 * 60 * 60 * 1000;
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays - 1).shouldShow, false);
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays).shouldShow, true);
-    manager.respondCommunityPrompt("snooze", 1000 + threeDays);
-
-    // 2nd milestone: 50 calls breaks through active snooze immediately
-    manager.saveSettings({ totalToolCalls: 50 });
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays + 1000).shouldShow, true);
-    manager.respondCommunityPrompt("snooze", 1000 + threeDays + 1000);
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays + 2000).shouldShow, false);
-
-    // 3rd milestone: 200 calls breaks through active snooze immediately
-    manager.saveSettings({ totalToolCalls: 200 });
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays + 3000).shouldShow, true);
-    manager.respondCommunityPrompt("snooze", 1000 + threeDays + 3000);
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays + 4000).shouldShow, false);
-
-    // 4th milestone: 1000 calls breaks through active snooze immediately
-    manager.saveSettings({ totalToolCalls: 1000 });
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays + 5000).shouldShow, true);
-
-    // Dismissing hides permanently even across higher call counts & relaunches
-    manager.respondCommunityPrompt("dismiss", 1000 + threeDays + 5000);
-    manager.saveSettings({ totalToolCalls: 5000 });
-    await manager.initialize();
-    assert.equal(manager.getCommunityPromptState(1000 + threeDays * 20).shouldShow, false);
   } finally {
     await manager.dispose();
   }
@@ -1435,7 +1391,7 @@ test("multi-language copy, localized release notes, and release-asset readiness 
       res.end(
         JSON.stringify({
           tag_name: "v98.1.0",
-          html_url: "https://github.com/ssesweb/local-mcp/releases/tag/v98.1.0",
+          html_url: "https://github.com/newwangshaofeng/local-mcp/releases/tag/v98.1.0",
           body: mdBody,
           assets: [
             { name: "LocalMCP-98.1.0-win-x64.msi", browser_download_url: "https://example.com/win.msi" },
@@ -2520,7 +2476,7 @@ test("macOS DMG guide generator, auto-eject, DMG run detection, and Downloads ce
   assert.ok(helperHtml.includes('xattr -cr "/Applications/LocalMCP.app"'));
   assert.ok(helperHtml.includes('hdiutil detach "$VOL" -quiet'));
   assert.ok(helperHtml.includes("复制给 AI 助手"));
-  assert.ok(helperHtml.includes("https://raw.githubusercontent.com/ssesweb/local-mcp/main/scripts/install.sh"));
+  assert.ok(helperHtml.includes("https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/scripts/install.sh"));
 
   // 3. isRunningFromMacDmgVolume & ejectMountedLocalMcpDmgs
   assert.equal(
@@ -10130,14 +10086,14 @@ test("self_update & computer_status expose mcpRuntime code hashes, reloadRequire
   assert.equal(status0.mcpRuntime.reloadRequired, false);
   assert.ok(status0.mcpRuntime.toolCount >= 23);
   assert.ok(status0.mcpRuntime.toolsHash.length === 16);
-  assert.equal(status0.update.autoUpdate, true);
+  assert.equal(status0.update.autoUpdate, false);
   assert.equal(status0.update.hasUpdate, false);
 
   // 2. Default self_update action="status" returns mcpRuntime + upgradeInfo without network
   const selfStatus0 = (await registry.callTool({ params: { name: "self_update", arguments: {} } }, authCtx)).structuredContent;
   assert.equal(selfStatus0.action, "status");
   assert.equal(selfStatus0.mcpRuntime.reloadRequired, false);
-  assert.equal(selfStatus0.upgradeInfo.autoUpdate, true);
+  assert.equal(selfStatus0.upgradeInfo.autoUpdate, false);
   assert.equal(selfStatus0.upgradeInfo.currentVersion, config.state.version);
 
   // 3. Modifying src/ on disk flips diskCodeHash & reloadRequired === true immediately
@@ -10149,9 +10105,9 @@ test("self_update & computer_status expose mcpRuntime code hashes, reloadRequire
   assert.notEqual(statusDirty.mcpRuntime.diskCodeHash, statusDirty.mcpRuntime.loadedCodeHash);
   assert.equal(statusDirty.mcpRuntime.reloadRequired, true);
 
-  // 4. Persisting auto_update=false in standalone mode survives status & computer_status
+  // 4. Manual-only updates: configuring the policy in standalone mode keeps autoUpdate=false
   const cfgRes = (
-    await registry.callTool({ params: { name: "self_update", arguments: { action: "configure", auto_update: false } } }, authCtx)
+    await registry.callTool({ params: { name: "self_update", arguments: { action: "configure", policy: "notify_only" } } }, authCtx)
   ).structuredContent;
   assert.equal(cfgRes.ok, true);
   assert.equal(cfgRes.configured, true);
@@ -10247,7 +10203,7 @@ test("self_update & computer_status expose mcpRuntime code hashes, reloadRequire
     assert.equal(checkBody.upgradeInfo.expectedBytes, fakeBinBytes.length);
     assert.deepEqual(checkBody.upgradeInfo.notes, ["English release notes"]);
     assert.deepEqual(checkBody.upgradeInfo.notesI18n.ja, ["日本語リリースノート"]);
-    assert.equal(checkBody.upgradeInfo.autoUpdate, true);
+    assert.equal(checkBody.upgradeInfo.autoUpdate, false);
 
     // Non-blocking status & computer_status reflect cached update without hitting mockSrv again
     const cachedStatus = (await postMcp("tools/call", { name: "self_update", arguments: {} })).result.structuredContent;
@@ -10258,14 +10214,14 @@ test("self_update & computer_status expose mcpRuntime code hashes, reloadRequire
     assert.equal(csCached.update.latestVersion, "9.8.7");
     assert.deepEqual(csCached.update.notes, ["English release notes"]);
 
-    // Disable auto_update via self_update(configure)
+    // Manual-only updates: configuring the policy never enables auto-update
     const disableRes = (
-      await postMcp("tools/call", { name: "self_update", arguments: { action: "configure", auto_update: false } })
+      await postMcp("tools/call", { name: "self_update", arguments: { action: "configure", policy: "notify_only" } })
     ).result.structuredContent;
     assert.equal(disableRes.configured, true);
     assert.equal(disableRes.autoUpdate, false);
     assert.equal(manager.settings.autoUpdate, false);
-    assert.deepEqual(autoUpdateEvents, [false]);
+    assert.deepEqual(autoUpdateEvents, []);
     const persistedSettings = JSON.parse(await readFile(manager.settingsPath, "utf8"));
     assert.equal(persistedSettings.autoUpdate, false);
 
@@ -10274,25 +10230,11 @@ test("self_update & computer_status expose mcpRuntime code hashes, reloadRequire
     assert.equal(silentSkip.mode, "skipped");
     assert.equal(silentSkip.reason, "auto_update_disabled");
 
-    // Unforced apply is blocked when autoUpdate=false
-    const blockedApply = (
-      await postMcp("tools/call", { name: "self_update", arguments: { action: "apply" } })
-    ).result.structuredContent;
-    assert.equal(blockedApply.ok, false);
-    assert.equal(blockedApply.blocked, true);
-    assert.equal(blockedApply.requiresForce, true);
-    assert.equal(blockedApply.reason, "auto_update_disabled");
-
-    // Re-enable auto_update, then modify disk src/ -> silent stage & unforced apply are blocked by local_code_modified guard
-    await postMcp("tools/call", { name: "self_update", arguments: { action: "configure", auto_update: true } });
-    assert.equal(manager.settings.autoUpdate, true);
+    // Modify disk src/ -> an explicit (manual) unforced apply is still blocked by the local_code_modified guard
     await writeFile(
       path.join(appCopy, "src", "core", "protocol.js"),
       (await readFile(path.join(appCopy, "src", "core", "protocol.js"), "utf8")) + "\n// local custom patch\n"
     );
-    const silentLocalSkip = await manager.prepareFullUpdateIfCompatible({ silent: true });
-    assert.equal(silentLocalSkip.mode, "skipped");
-    assert.equal(silentLocalSkip.reason, "local_code_modified");
 
     const blockedLocalApply = (
       await postMcp("tools/call", { name: "self_update", arguments: { action: "apply" } })
@@ -12697,7 +12639,7 @@ test("unified update state machine, compact release digest, emit-once agent noti
   const digest = updateState.extractReleaseDigest({
     rawBody: messyBody,
     publishedAt: "2026-12-11T00:00:00Z",
-    releaseUrl: "https://github.com/ssesweb/local-mcp/releases/tag/v9.9.9",
+    releaseUrl: "https://github.com/newwangshaofeng/local-mcp/releases/tag/v9.9.9",
     uiLanguage: "en",
   });
   assert.equal(digest.urgency, "security");
@@ -12705,7 +12647,7 @@ test("unified update state machine, compact release digest, emit-once agent noti
   assert.ok(digest.summary.length > 0 && digest.summary.length <= 140);
   assert.ok(!digest.highlights.some((h) => h.includes("irm ") || h.includes("deadbeef") || h.includes("Feature 4")));
   assert.equal(digest.publishedAt, "2026-12-11T00:00:00Z");
-  assert.equal(digest.releaseUrl, "https://github.com/ssesweb/local-mcp/releases/tag/v9.9.9");
+  assert.equal(digest.releaseUrl, "https://github.com/newwangshaofeng/local-mcp/releases/tag/v9.9.9");
 
   // 3. Emit-once triple gate, higher-version re-trigger, and hard mute / disabled guards
   const sandbox = await temporary(t);
@@ -12752,7 +12694,7 @@ test("unified update state machine, compact release digest, emit-once agent noti
     highlights: ["Highlight A", "Highlight B"],
     urgency: "normal",
     publishedAt: "2026-12-11T01:00:00Z",
-    releaseUrl: "https://github.com/ssesweb/local-mcp/releases/tag/v9.1.0",
+    releaseUrl: "https://github.com/newwangshaofeng/local-mcp/releases/tag/v9.1.0",
     checkedAt: new Date().toISOString(),
   });
 
@@ -12783,7 +12725,7 @@ test("unified update state machine, compact release digest, emit-once agent noti
     highlights: ["Security fix"],
     urgency: "security",
     publishedAt: "2026-12-11T02:00:00Z",
-    releaseUrl: "https://github.com/ssesweb/local-mcp/releases/tag/v9.2.0",
+    releaseUrl: "https://github.com/newwangshaofeng/local-mcp/releases/tag/v9.2.0",
     checkedAt: new Date().toISOString(),
   });
   const bumpStatus = await freshRegistry.callTool({ params: { name: "computer_status", arguments: {} } }, authCtx);
@@ -12997,7 +12939,7 @@ test("unified update state machine, compact release digest, emit-once agent noti
       previousVersion: "0.2.5",
       summary: "Upgraded cleanly",
       highlights: ["Highlight 1", "Highlight 2"],
-      releaseUrl: "https://github.com/ssesweb/local-mcp/releases/latest",
+      releaseUrl: "https://github.com/newwangshaofeng/local-mcp/releases/latest",
     });
     const marker = hu.consumePostUpdateMarker(desktopDataDir);
     assert.ok(marker);
@@ -13843,7 +13785,7 @@ test("downloadAndPrepareUpdate single-flight lock prevents dual-stream progress 
   await midStreamCheckPromise;
   const silentPrepRes = await midStreamSilentPrepPromise;
   assert.equal(silentPrepRes.mode, "skipped");
-  assert.equal(silentPrepRes.reason, "download_in_progress");
+  assert.equal(silentPrepRes.reason, "auto_update_disabled");
 
   assert.ok(observedBytes.length >= 2, "expected multiple download progress snapshots");
   for (let i = 1; i < observedBytes.length; i += 1) {
@@ -14100,7 +14042,6 @@ test("cancelUpdateDownload immediately aborts active stream and retry sleep, res
   assert.ok(preloadSrc.includes("cancelUpdateDownload"));
   assert.ok(mainSrc.includes('case "cancelUpdateDownload"'));
   assert.ok(mainSrc.includes("if (prep?.cancelled)"));
-  assert.ok(mainSrc.includes("this.runtime.isDownloadActive()"));
   assert.ok(appJsxSrc.includes("cancelUpdateDownload"));
   assert.ok(appJsxSrc.includes("dCopy.about.cancelDownloadBtn"));
   assert.ok(appJsxSrc.includes("if (res?.cancelled)"));

@@ -14,6 +14,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Kanban,
   Radar,
   Layers,
   Minus,
@@ -40,11 +41,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import qqGroupQr from "./assets/qq-group-qr.webp";
-import wechatQr from "./assets/wechat-qr.webp";
 import { CopySecurityModal, QuickGuideModal } from "./QuickGuideModal.jsx";
 import { DeviceIconPicker } from "./components/DeviceIconPicker.jsx";
 import { QuotaRing } from "./components/QuotaRing.jsx";
+import { TaskBoard } from "./components/TaskBoard.jsx";
 import { formatResetCompact, formatTokensCompact, mapEngineQuotaToRingModel } from "./lib/quota-rings.js";
 import {
   ICON_CLS,
@@ -57,20 +57,7 @@ import { getUiCopy, pickLocalizedNotes, resolveUiLocale } from "../../src/ui/cop
 import { renderQrSvg } from "../../src/ui/qr.js";
 
 const VERNIER_TICKS = Array.from({ length: 60 }, (_, i) => i);
-const AUTHOR_WECHAT = "Quiet_Phoenix";
-const AUTHOR_QQ_GROUP = "801123215";
-const AUTHOR_X_HANDLE = "@sses_alain";
 const AUTHOR_X_URL = "https://x.com/sses_alain";
-const WECHAT_GROUP_NAME = "LocalMCP";
-const WECHAT_GROUP_META_URLS = [
-  "https://cdn.jsdelivr.net/gh/ssesweb/local-mcp@assets/community/wechat-group-meta.json",
-  "https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-group-meta.json",
-];
-const WECHAT_GROUP_QR_URLS = [
-  "https://cdn.jsdelivr.net/gh/ssesweb/local-mcp@assets/community/wechat-group-qr.webp",
-  "https://raw.githubusercontent.com/ssesweb/local-mcp/assets/community/wechat-group-qr.webp",
-];
-const getAuthorEmail = () => ["tongfeng5861", String.fromCharCode(64), "foxmail.com"].join("");
 
 const api = typeof window !== "undefined" ? window.mcpDesktop : null;
 
@@ -1781,18 +1768,14 @@ export default function App() {
     };
   }, [showUrlSecret, showKeyInput, showFrpToken]);
   const [providerOpen, setProviderOpen] = useState(false);
-  const [manualCommunityOpen, setManualCommunityOpen] = useState(false);
   const [manualGuideOpen, setManualGuideOpen] = useState(false);
   const [autoGuideClosedSession, setAutoGuideClosedSession] = useState(false);
   const [sessionOnboardingAcked, setSessionOnboardingAcked] = useState(false);
   const [copySecurityOpen, setCopySecurityOpen] = useState(false);
   const [sessionCopyAcked, setSessionCopyAcked] = useState(false);
-  const [communityQrTab, setCommunityQrTab] = useState("wechat");
-  const [wechatQrSourceIdx, setWechatQrSourceIdx] = useState(0);
-  const [wechatGroupVersion, setWechatGroupVersion] = useState(() => new Date().toISOString().slice(0, 10));
-  const [wechatGroupExpired, setWechatGroupExpired] = useState(false);
   const [remoteQrOpen, setRemoteQrOpen] = useState(false);
   const [agentsOnly, setAgentsOnly] = useState(false);
+  const [activeBoardTaskCount, setActiveBoardTaskCount] = useState(null);
 
   const [restartingApp, setRestartingApp] = useState(false);
   const [cancellingDownload, setCancellingDownload] = useState(false);
@@ -2474,28 +2457,6 @@ export default function App() {
     JSON.stringify(state?.settings?.pinnedSkills || []),
   ]);
 
-  useEffect(() => {
-    if (view !== "about" || !state) return;
-    const effectivePolicy =
-      state.settings.updatePolicy ||
-      (state.settings.autoUpdate === false ? "notify_only" : "auto_hot_notify_restart");
-    if (effectivePolicy === "disabled" || state.settings.autoUpdate === false) return;
-    if (
-      state.updateInfo?.checking ||
-      state.updateInfo?.downloading ||
-      state.updateInfo?.retrying ||
-      state.updateInfo?.verifying
-    ) {
-      return;
-    }
-    const lastTs = state.updateInfo?.checkedAt ? Date.parse(state.updateInfo.checkedAt) : 0;
-    if (!lastTs || Date.now() - lastTs > 60_000) {
-      void api.invoke("checkUpdates", { silent: true }).catch((err) => {
-        pushToast(err?.message || String(err), true);
-      });
-    }
-  }, [view]);
-
   const permDefs = useMemo(
     () => getPermDefs(state?.platform || "win32", dCopy.perms),
     [state?.platform, dCopy.perms]
@@ -2564,66 +2525,6 @@ export default function App() {
       return "";
     }
   }, [remoteQrOpen, remoteChatUrl]);
-
-  const xQrDataUri = useMemo(() => {
-    try {
-      const svg = renderQrSvg(AUTHOR_X_URL, { size: 152 });
-      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-    } catch {
-      return "";
-    }
-  }, []);
-
-  const communityModalOpen = Boolean(manualCommunityOpen || state?.communityPrompt?.shouldShow);
-  const useLiveWechatGroupQr =
-    communityQrTab === "wechat" && !wechatGroupExpired && wechatQrSourceIdx < WECHAT_GROUP_QR_URLS.length;
-  const activeWechatGroupQrUrl = useLiveWechatGroupQr
-    ? `${WECHAT_GROUP_QR_URLS[wechatQrSourceIdx]}?v=${encodeURIComponent(wechatGroupVersion)}`
-    : wechatQr;
-
-  useEffect(() => {
-    if (!manualCommunityOpen && state?.communityPrompt?.shouldShow) {
-      setCommunityQrTab(resolvedLang === "zh" ? "wechat" : "x");
-    }
-  }, [manualCommunityOpen, state?.communityPrompt?.shouldShow, resolvedLang]);
-
-  useEffect(() => {
-    if (!communityModalOpen) return undefined;
-    let cancelled = false;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4500);
-    (async () => {
-      const hourBucket = Math.floor(Date.now() / 3600000);
-      for (const baseUrl of WECHAT_GROUP_META_URLS) {
-        try {
-          const res = await fetch(`${baseUrl}?t=${hourBucket}`, {
-            signal: ctrl.signal,
-            cache: "no-store",
-          });
-          if (!res.ok) continue;
-          const meta = await res.json();
-          if (cancelled || !meta || typeof meta !== "object") return;
-          const expMs = meta.expiresAt ? Date.parse(meta.expiresAt) : NaN;
-          if (Number.isFinite(expMs) && Date.now() > expMs) {
-            setWechatGroupExpired(true);
-          } else {
-            setWechatGroupExpired(false);
-            if (meta.updatedAt) {
-              setWechatGroupVersion(String(meta.updatedAt));
-            }
-          }
-          return;
-        } catch {
-          // Try next mirror silently; image fallback handles full offline mode.
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [communityModalOpen]);
 
   if (!api) {
     return (
@@ -2968,43 +2869,90 @@ export default function App() {
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
+              const activeTaskBadge =
+                activeBoardTaskCount !== null ? activeBoardTaskCount : Number(state?.activeTaskCount || 0);
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`relative flex h-10 w-full cursor-pointer items-center gap-2 px-3 text-[14px] transition-colors duration-120 ${
-                    active
-                      ? "font-semibold text-background dark:text-foreground"
-                      : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                  }`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => {
-                    if (item.id === "skills") setSkillScopeJump("");
-                    setView(item.id);
-                  }}
-                >
-                  {active && (
-                    <span
-                      className="absolute inset-y-0.5 inset-x-1.5 rounded-[2px] bg-foreground dark:bg-[#dfb053]/14"
-                      aria-hidden="true"
-                    >
-                      <span className="absolute inset-y-0 left-0 w-[3px] bg-[#e0ac42] dark:bg-[#dfb053]" />
-                    </span>
-                  )}
-                  <span
-                    className={`relative z-10 w-5 shrink-0 text-left font-mono text-[13px] tabular-nums ${
-                      active ? "text-[#e0ac42] dark:text-[#dfb053]" : "opacity-65"
+                <React.Fragment key={item.id}>
+                  <button
+                    type="button"
+                    className={`relative flex h-10 w-full cursor-pointer items-center gap-2 px-3 text-[14px] transition-colors duration-120 ${
+                      active
+                        ? "font-semibold text-background dark:text-foreground"
+                        : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                     }`}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => {
+                      if (item.id === "skills") setSkillScopeJump("");
+                      setView(item.id);
+                    }}
                   >
-                    {item.code}
-                  </span>
-                  <Icon
-                    size={ICON_SIZE.md}
-                    strokeWidth={ICON_STROKE}
-                    className={`relative z-10 ${ICON_CLS.md}`}
-                  />
-                  <span className="relative z-10 truncate">{item.label}</span>
-                </button>
+                    {active && (
+                      <span
+                        className="absolute inset-y-0.5 inset-x-1.5 rounded-[2px] bg-foreground dark:bg-[#dfb053]/14"
+                        aria-hidden="true"
+                      >
+                        <span className="absolute inset-y-0 left-0 w-[3px] bg-[#e0ac42] dark:bg-[#dfb053]" />
+                      </span>
+                    )}
+                    <span
+                      className={`relative z-10 w-5 shrink-0 text-left font-mono text-[13px] tabular-nums ${
+                        active ? "text-[#e0ac42] dark:text-[#dfb053]" : "opacity-65"
+                      }`}
+                    >
+                      {item.code}
+                    </span>
+                    <Icon
+                      size={ICON_SIZE.md}
+                      strokeWidth={ICON_STROKE}
+                      className={`relative z-10 ${ICON_CLS.md}`}
+                    />
+                    <span className="relative z-10 truncate">{item.label}</span>
+                  </button>
+                  {item.id === "agents" && (
+                    <button
+                      type="button"
+                      className={`relative flex h-9 w-full cursor-pointer items-center gap-2 pl-8 pr-3 text-[13.5px] transition-colors duration-120 ${
+                        view === "tasks"
+                          ? "font-semibold text-background dark:text-foreground"
+                          : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                      }`}
+                      aria-current={view === "tasks" ? "page" : undefined}
+                      onClick={() => setView("tasks")}
+                    >
+                      {view === "tasks" && (
+                        <span
+                          className="absolute inset-y-0.5 inset-x-1.5 rounded-[2px] bg-foreground dark:bg-[#dfb053]/14"
+                          aria-hidden="true"
+                        >
+                          <span className="absolute inset-y-0 left-0 w-[3px] bg-[#e0ac42] dark:bg-[#dfb053]" />
+                        </span>
+                      )}
+                      <span
+                        className={`relative z-10 h-3.5 w-[2px] shrink-0 rounded-full ${
+                          view === "tasks" ? "bg-[#e0ac42] dark:bg-[#dfb053]" : "bg-border"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <Kanban
+                        size={ICON_SIZE.sm}
+                        strokeWidth={ICON_STROKE}
+                        className={`relative z-10 ${ICON_CLS.sm}`}
+                      />
+                      <span className="relative z-10 truncate">{dCopy.nav.tasks}</span>
+                      {activeTaskBadge > 0 && (
+                        <span
+                          className={`relative z-10 ml-auto rounded-[2px] px-1.5 py-0 font-mono text-[13px] font-semibold tabular-nums ${
+                            view === "tasks"
+                              ? "bg-[#e0ac42] text-[#16130d] dark:bg-[#dfb053]"
+                              : "bg-[#e0ac42]/20 text-[#9a6b12] dark:bg-[#dfb053]/20 dark:text-[#dfb053]"
+                          }`}
+                        >
+                          {activeTaskBadge}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </React.Fragment>
               );
             })}
           </div>
@@ -3098,7 +3046,7 @@ export default function App() {
                 className={`relative z-10 ${ICON_CLS.md}`}
               />
               <span className="relative z-10 truncate">{dCopy.nav.about}</span>
-              {(state.settings?.updatePolicy || "auto_hot_notify_restart") !== "disabled" &&
+              {(state.settings?.updatePolicy || "notify_only") !== "disabled" &&
                 (state.updateInfo?.hasUpdate || state.updateInfo?.needsFullInstaller) && (
                 <span
                   className="relative z-10 ml-auto size-2 shrink-0 rounded-full bg-[var(--hg-accent)]"
@@ -3916,6 +3864,19 @@ export default function App() {
                     setSkillScopeJump(scopeId || "");
                     setView("skills");
                   }}
+                />
+              )}
+
+              {view === "tasks" && (
+                <TaskBoard
+                  key="task-board"
+                  api={api}
+                  tCopy={dCopy.tasks}
+                  engineNames={UI_COPY.engines}
+                  state={state}
+                  remoteChatUrl={remoteChatUrl}
+                  pushToast={pushToast}
+                  onActiveCountChange={setActiveBoardTaskCount}
                 />
               )}
 
@@ -5361,7 +5322,7 @@ export default function App() {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {(state.settings?.updatePolicy || "auto_hot_notify_restart") !== "disabled" &&
+                        {(state.settings?.updatePolicy || "notify_only") !== "disabled" &&
                         (state.updateInfo?.hasUpdate ||
                           state.updateInfo?.needsFullInstaller ||
                           state.updateInfo?.downloading ||
@@ -5483,7 +5444,7 @@ export default function App() {
                             className="w-[128px] px-2"
                             disabled={
                               Boolean(state.updateInfo?.checking) ||
-                              (state.settings?.updatePolicy || "auto_hot_notify_restart") === "disabled"
+                              (state.settings?.updatePolicy || "notify_only") === "disabled"
                             }
                             onClick={async () => {
                               const info = await api.invoke("checkUpdates");
@@ -5539,15 +5500,14 @@ export default function App() {
                     <div className="flex flex-col divide-y divide-border border-t border-border px-4">
                       <div className="flex h-11 items-center justify-between gap-3">
                         <span className="text-[14px] text-foreground">{dCopy.about.policyLabel}</span>
-                        <div className="inline-grid h-8 w-[262px] shrink-0 grid-cols-[128px_64px_64px] items-center rounded-[2px] border border-border bg-muted/40 p-0.5">
+                        <div className="inline-grid h-8 w-[262px] shrink-0 grid-cols-[128px_128px] items-center rounded-[2px] border border-border bg-muted/40 p-0.5">
                           {[
-                            { id: "auto_hot_notify_restart", label: dCopy.about.policyAuto },
                             { id: "notify_only", label: dCopy.about.policyNotifyOnly },
                             { id: "disabled", label: dCopy.about.policyDisabled },
                           ].map((opt) => {
                             const activePolicy =
                               state.settings.updatePolicy ||
-                              (state.settings.autoUpdate === false ? "notify_only" : "auto_hot_notify_restart");
+                              "notify_only";
                             return (
                               <Button
                                 key={opt.id}
@@ -5570,7 +5530,7 @@ export default function App() {
                         <span className="text-[14px] text-foreground">{dCopy.about.notifyAgentLabel}</span>
                         <Switch
                           disabled={
-                            (state.settings.updatePolicy || "auto_hot_notify_restart") === "disabled"
+                            (state.settings.updatePolicy || "notify_only") === "disabled"
                           }
                           checked={state.settings.notifyAgentOnUpdate !== false}
                           onCheckedChange={(checked) => {
@@ -5683,14 +5643,14 @@ export default function App() {
                           {
                             key: "github",
                             label: "GitHub",
-                            url: "https://github.com/ssesweb/local-mcp",
+                            url: "https://github.com/newwangshaofeng/local-mcp",
                             title: dCopy.about.githubRepoTitle,
                             star: false,
                           },
                           {
                             key: "star",
                             label: "Star",
-                            url: "https://github.com/ssesweb/local-mcp",
+                            url: "https://github.com/newwangshaofeng/local-mcp",
                             star: true,
                           },
                           {
@@ -5723,103 +5683,6 @@ export default function App() {
                           </Button>
                         ))}
                       </div>
-                    </div>
-                    <div className="flex flex-col divide-y divide-border px-4">
-                      {[
-                        {
-                          key: "qq",
-                          label: dCopy.about.qqGroupLabel,
-                          value: AUTHOR_QQ_GROUP,
-                          scanLabel: dCopy.about.scanJoinBtn,
-                          onScan: () => {
-                            setCommunityQrTab("qq");
-                            setManualCommunityOpen(true);
-                          },
-                          copyText: AUTHOR_QQ_GROUP,
-                          copyToast: dCopy.about.copiedQqToast.replace("{val}", AUTHOR_QQ_GROUP),
-                        },
-                        {
-                          key: "wechatAuthor",
-                          label: dCopy.about.wechatLabel,
-                          value: AUTHOR_WECHAT,
-                          scanLabel: dCopy.about.scanWechatBtn,
-                          onScan: () => {
-                            setCommunityQrTab("wechatAuthor");
-                            setManualCommunityOpen(true);
-                          },
-                          copyText: AUTHOR_WECHAT,
-                          copyToast: dCopy.about.copiedWechatToast.replace("{val}", AUTHOR_WECHAT),
-                        },
-                        {
-                          key: "wechatGroup",
-                          label: dCopy.about.wechatGroupLabel,
-                          value: WECHAT_GROUP_NAME,
-                          scanLabel: dCopy.about.scanJoinBtn,
-                          onScan: () => {
-                            setWechatQrSourceIdx((idx) =>
-                              idx >= WECHAT_GROUP_QR_URLS.length ? 0 : idx
-                            );
-                            setCommunityQrTab("wechat");
-                            setManualCommunityOpen(true);
-                          },
-                          copyText: "",
-                          copyToast: "",
-                        },
-                        {
-                          key: "email",
-                          label: dCopy.about.emailLabel,
-                          value: getAuthorEmail(),
-                          scanLabel: dCopy.about.sendEmailBtn,
-                          onScan: async () => {
-                            try {
-                              await api.invoke("openExternalUrl", {
-                                url: `mailto:${getAuthorEmail()}`,
-                              });
-                            } catch (err) {
-                              pushToast(err?.message || String(err), true);
-                            }
-                          },
-                          copyText: getAuthorEmail(),
-                          copyToast: dCopy.about.copiedEmailToast,
-                        },
-                      ].map((row) => (
-                        <div
-                          key={row.key}
-                          className="grid h-11 grid-cols-[120px_minmax(0,1fr)_auto] items-center gap-3"
-                        >
-                          <span className="truncate text-[14px] text-foreground">{row.label}</span>
-                          <span className="min-w-0 truncate font-mono text-[13.5px] text-muted-foreground select-text">
-                            {row.value}
-                          </span>
-                          <div className="grid shrink-0 grid-cols-[64px_64px] items-center gap-0.5">
-                            {row.onScan && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                className={row.copyText ? "w-full px-0" : "col-span-2 w-full px-0"}
-                                onClick={row.onScan}
-                              >
-                                {row.scanLabel}
-                              </Button>
-                            )}
-                            {row.copyText && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                className={row.onScan ? "w-full px-0" : "col-span-2 w-full px-0"}
-                                onClick={async () => {
-                                  await api.invoke("copyText", { text: row.copyText });
-                                  pushToast(row.copyToast);
-                                }}
-                              >
-                                {dCopy.about.copyBtn}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
                     </div>
                   </div>
 
@@ -6404,339 +6267,6 @@ export default function App() {
                     </Button>
                   </div>
                 </div>
-              </div>
-          </div>
-        </div>
-      )}
-
-      {/* Community Group QR Modal */}
-      {(manualCommunityOpen || state.communityPrompt?.shouldShow) && (
-        <div
-          className="hg-modal-backdrop fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-4"
-          onClick={async () => {
-            if (manualCommunityOpen) {
-              setManualCommunityOpen(false);
-            } else {
-              const next = await api.invoke("respondCommunityPrompt", { action: "snooze" });
-              if (next) setState(next);
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={dCopy.community.ariaLabel}
-            className="hg-modal-card w-full max-w-[584px] overflow-hidden rounded-[3px] border border-border bg-popover text-popover-foreground shadow-[0_18px_40px_-14px_rgba(0,0,0,0.62)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-              <span className="block h-[2px] w-full bg-[#e0ac42] dark:bg-[#dfb053]" />
-              <div className="hg-hatch flex items-center justify-between gap-3 border-b border-border px-5 py-3">
-                <div className="flex min-w-0 items-baseline gap-2.5">
-                  <span className="shrink-0 font-mono text-[13px] text-muted-foreground">
-                    [ COMMUNITY ]
-                  </span>
-                  <span className="truncate text-[15px] font-semibold text-foreground">
-                    {dCopy.community.title}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label={dCopy.community.close}
-                  title={manualCommunityOpen ? dCopy.community.close : dCopy.community.snoozeTitle}
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  onClick={async () => {
-                    if (manualCommunityOpen) {
-                      setManualCommunityOpen(false);
-                    } else {
-                      const next = await api.invoke("respondCommunityPrompt", { action: "snooze" });
-                      if (next) setState(next);
-                    }
-                  }}
-                >
-                  <X size={ICON_SIZE.md} strokeWidth={ICON_STROKE} className={ICON_CLS.md} />
-                </button>
-              </div>
-
-              <div className="flex items-start gap-5 p-5">
-                <div className="flex w-[196px] shrink-0 flex-col items-center gap-2">
-                  <div className="flex h-8 w-full items-center rounded-[2px] border border-border bg-muted/40 p-0.5">
-                    {(resolvedLang === "zh"
-                      ? [
-                          { id: "wechat", label: dCopy.community.tabWechat },
-                          { id: "qq", label: dCopy.community.tabQq },
-                          { id: "wechatAuthor", label: dCopy.community.tabWechatAuthor },
-                          { id: "x", label: dCopy.community.tabX },
-                        ]
-                      : [
-                          { id: "x", label: dCopy.community.tabX },
-                          { id: "wechat", label: dCopy.community.tabWechat },
-                          { id: "wechatAuthor", label: dCopy.community.tabWechatAuthor },
-                          { id: "qq", label: dCopy.community.tabQq },
-                        ]
-                    ).map((tab) => (
-                      <Button
-                        key={tab.id}
-                        type="button"
-                        size="xs"
-                        className="h-full flex-1 px-1"
-                        variant={communityQrTab === tab.id ? "default" : "ghost"}
-                        onClick={() => {
-                          if (tab.id === "wechat") {
-                            setWechatQrSourceIdx((idx) => (idx >= WECHAT_GROUP_QR_URLS.length ? 0 : idx));
-                          }
-                          setCommunityQrTab(tab.id);
-                        }}
-                      >
-                        {tab.label}
-                      </Button>
-                    ))}
-                  </div>
-                  <div
-                    className={`overflow-hidden rounded-[3px] border border-border p-1.5 shadow-sm ${
-                      communityQrTab === "qq" ? "bg-[#22211e]" : "bg-white"
-                    }`}
-                  >
-                    <img
-                      src={
-                        communityQrTab === "wechat"
-                          ? activeWechatGroupQrUrl
-                          : communityQrTab === "wechatAuthor"
-                          ? wechatQr
-                          : communityQrTab === "x"
-                          ? xQrDataUri
-                          : qqGroupQr
-                      }
-                      alt={
-                        communityQrTab === "wechat"
-                          ? dCopy.community.tabWechat
-                          : communityQrTab === "wechatAuthor"
-                          ? dCopy.community.tabWechatAuthor
-                          : communityQrTab === "x"
-                          ? dCopy.community.tabX
-                          : dCopy.community.ariaLabel
-                      }
-                      onError={() => {
-                        if (communityQrTab === "wechat" && wechatQrSourceIdx < WECHAT_GROUP_QR_URLS.length) {
-                          setWechatQrSourceIdx((idx) => idx + 1);
-                        }
-                      }}
-                      className="block size-[160px] select-none object-cover"
-                      draggable={false}
-                    />
-                  </div>
-                  <span className="flex h-5 w-full items-center justify-center truncate whitespace-nowrap text-center text-[13px] leading-5 text-muted-foreground">
-                    {communityQrTab === "wechat"
-                      ? useLiveWechatGroupQr
-                        ? dCopy.community.scanWechatGroupHint
-                        : dCopy.community.scanWechatHint
-                      : communityQrTab === "wechatAuthor"
-                      ? dCopy.community.scanWechatHint
-                      : communityQrTab === "x"
-                      ? dCopy.community.scanXHint
-                      : dCopy.community.scanHint}
-                  </span>
-                </div>
-
-                <div className="flex min-w-0 flex-1 flex-col gap-3">
-                  <div>
-                    <div className="text-[15px] font-semibold tracking-tight text-foreground">
-                      {state.communityPrompt?.totalToolCalls > 0 ? (
-                        <>
-                          {dCopy.community.callsPrefix}
-                          <span className="font-mono text-[#b8821e] dark:text-[#dfb053]">
-                            {state.communityPrompt.totalToolCalls.toLocaleString()}
-                          </span>
-                          {dCopy.community.callsSuffix}
-                        </>
-                      ) : (
-                        dCopy.community.welcomeTitle
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
-                      {dCopy.community.desc}
-                    </p>
-                  </div>
-
-                  <div className="divide-y divide-border rounded-[3px] border border-border bg-muted/25 px-3 text-[13.5px]">
-                    {(resolvedLang === "zh"
-                      ? ["wechatGroup", "qq", "wechat", "x"]
-                      : ["x", "wechatGroup", "wechat", "qq"]
-                    ).map((rowKey) => {
-                      if (rowKey === "wechatGroup") {
-                        return (
-                          <div key="wechatGroup" className="flex h-8.5 items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{dCopy.community.wechatGroupRowLabel}</span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-medium text-foreground">
-                                {WECHAT_GROUP_NAME}
-                              </span>
-                              <button
-                                type="button"
-                                className="cursor-pointer text-[13px] text-muted-foreground hover:text-foreground"
-                                onClick={() => {
-                                  setWechatQrSourceIdx((idx) => (idx >= WECHAT_GROUP_QR_URLS.length ? 0 : idx));
-                                  setCommunityQrTab("wechat");
-                                }}
-                              >
-                                {dCopy.community.scanShortBtn}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-                      if (rowKey === "x") {
-                        return (
-                          <div key="x" className="flex h-8.5 items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{dCopy.community.xLabel}</span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-medium text-foreground">
-                                {AUTHOR_X_HANDLE}
-                              </span>
-                              <button
-                                type="button"
-                                className="inline-flex cursor-pointer items-center gap-0.5 text-[13px] text-muted-foreground hover:text-foreground"
-                                onClick={() => api.invoke("openExternalUrl", { url: AUTHOR_X_URL })}
-                              >
-                                <span>{dCopy.community.openLinkBtn}</span>
-                                <ArrowUpRight size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-                      if (rowKey === "wechat") {
-                        return (
-                          <div key="wechat" className="flex h-8.5 items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{dCopy.community.wechatLabel}</span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-medium text-foreground">
-                                {AUTHOR_WECHAT}
-                              </span>
-                              <button
-                                type="button"
-                                className="cursor-pointer text-[13px] text-muted-foreground hover:text-foreground"
-                                onClick={() => setCommunityQrTab("wechatAuthor")}
-                              >
-                                {dCopy.community.personalQrBtn}
-                              </button>
-                              <button
-                                type="button"
-                                className="cursor-pointer text-[13px] text-muted-foreground hover:text-foreground"
-                                onClick={async () => {
-                                  await api.invoke("copyText", { text: AUTHOR_WECHAT });
-                                  pushToast(dCopy.about.copiedWechatToast.replace("{val}", AUTHOR_WECHAT));
-                                }}
-                              >
-                                {dCopy.about.copyBtn}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div key="qq" className="flex h-8.5 items-center justify-between gap-2">
-                          <span className="text-muted-foreground">{dCopy.community.qqLabel}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-medium text-foreground">
-                              {state.communityPrompt?.qqGroup || AUTHOR_QQ_GROUP}
-                            </span>
-                            <button
-                              type="button"
-                              className="cursor-pointer text-[13px] text-muted-foreground hover:text-foreground"
-                              onClick={async () => {
-                                const grp = state.communityPrompt?.qqGroup || AUTHOR_QQ_GROUP;
-                                await api.invoke("copyText", { text: grp });
-                                pushToast(dCopy.about.copiedQqToast.replace("{val}", grp));
-                              }}
-                            >
-                              {dCopy.about.copyBtn}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border bg-muted/25 px-5 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className={`min-w-[128px] ${communityQrTab === "x" ? "gap-1" : ""}`}
-                    onClick={async () => {
-                      if (communityQrTab === "x") {
-                        await api.invoke("openExternalUrl", { url: AUTHOR_X_URL });
-                      } else if (communityQrTab === "wechat" || communityQrTab === "wechatAuthor") {
-                        await api.invoke("copyText", { text: AUTHOR_WECHAT });
-                        pushToast(dCopy.about.copiedWechatToast.replace("{val}", AUTHOR_WECHAT));
-                      } else {
-                        const grp = state.communityPrompt?.qqGroup || AUTHOR_QQ_GROUP;
-                        await api.invoke("copyText", { text: grp });
-                        pushToast(dCopy.about.copiedQqToast.replace("{val}", grp));
-                      }
-                      if (manualCommunityOpen) {
-                        setManualCommunityOpen(false);
-                      } else {
-                        const next = await api.invoke("respondCommunityPrompt", {
-                          action: "snooze",
-                        });
-                        if (next) setState(next);
-                      }
-                    }}
-                  >
-                    <span>
-                      {communityQrTab === "x"
-                        ? dCopy.community.openXBtn
-                        : communityQrTab === "wechat" || communityQrTab === "wechatAuthor"
-                        ? dCopy.community.copyWechatBtn
-                        : dCopy.community.copyQqBtn}
-                    </span>
-                    {communityQrTab === "x" && <ArrowUpRight size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={() =>
-                      api.invoke("openExternalUrl", {
-                        url: "https://github.com/ssesweb/local-mcp",
-                      })
-                    }
-                  >
-                    <Star
-                      size={ICON_SIZE.xs}
-                      strokeWidth={ICON_STROKE}
-                      className={`${ICON_CLS.xs} text-[#b8821e] dark:text-[#dfb053]`}
-                    />
-                    <span>{dCopy.community.starBtn}</span>
-                  </Button>
-                </div>
-                {manualCommunityOpen ? (
-                  <button
-                    type="button"
-                    className="hg-community-dismiss-btn"
-                    onClick={() => setManualCommunityOpen(false)}
-                  >
-                    {dCopy.community.close}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="hg-community-dismiss-btn"
-                    onClick={async () => {
-                      const next = await api.invoke("respondCommunityPrompt", {
-                        action: "dismiss",
-                      });
-                      if (next) setState(next);
-                      pushToast(dCopy.community.dismissedToast);
-                    }}
-                  >
-                    {dCopy.community.dismissBtn}
-                  </button>
-                )}
               </div>
           </div>
         </div>

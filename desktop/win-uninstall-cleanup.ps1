@@ -52,7 +52,8 @@ $skillRels = @(
   '.codeium\windsurf\skills',
   '.zcode\skills',
   '.workbuddy\skills',
-  '.config\opencode\skills'
+  '.config\opencode\skills',
+  '.factory\skills'
 )
 $managedMarker = '<!-- localmcp-managed:'
 $legacyMeshHeader = 'description: Discover local agents, dispatch a requested task and read its receipt through LocalMCP.'
