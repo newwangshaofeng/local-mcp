@@ -1124,14 +1124,21 @@ export class AcpTaskManager {
         return;
       }
       if (kind === "plan" || kind === "plan_update") {
-        const entries =
-          kind === "plan"
-            ? Array.isArray(update.entries)
-              ? update.entries
-              : []
-            : Array.isArray(update.plan?.entries)
-              ? update.plan.entries
-              : [];
+        let entries = null;
+        if (kind === "plan" && Array.isArray(update.entries)) {
+          entries = update.entries;
+        } else if (kind === "plan_update" && update.plan && typeof update.plan === "object") {
+          const p = update.plan;
+          const isItems = p.type === "items" || (p.type === undefined && Array.isArray(p.entries));
+          if (isItems && Array.isArray(p.entries)) {
+            entries = p.entries;
+          }
+        }
+        if (entries === null) {
+          // markdown / custom / malformed plan payloads: align with acp-client's
+          // `type === "items"` filter and keep the last captured checklist intact.
+          return;
+        }
         run.plan = entries;
         let existingPlanIdx = -1;
         for (let i = run.items.length - 1; i > run.turnStartIdx; i -= 1) {

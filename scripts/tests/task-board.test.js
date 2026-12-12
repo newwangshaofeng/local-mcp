@@ -13,9 +13,14 @@ import { createRuntimeConfig } from "../../src/core/config.js";
 import { createUiRouter } from "../../src/ui/api.js";
 import { getUiCopy } from "../../src/ui/copy.js";
 import {
+  extractProgressFromTimeline,
   formatFromAgentLabel,
   listDiskBoardTasks,
   mapTaskToBoardColumn,
+  normalizePlanEntries,
+  normalizeTodoStatus,
+  PROGRESS_CARD_MAX_ENTRIES,
+  PROGRESS_CARD_TERMINAL_ENTRIES,
   readDiskTaskDetail,
   resolveGitBranchFast,
 } from "../../src/ui/task-board.js";
@@ -126,11 +131,149 @@ test("task-board helpers: column mapping, fromAgent labels, git branch, and offl
   assert.equal(diskBoard.counts.queued, 1);
   assert.equal(diskBoard.columns.queued[0].title, "First line becomes default title");
   assert.equal(diskBoard.columns.completed[0].fromAgentLabel, "Amazon Quick");
+  assert.equal(diskBoard.columns.completed[0].progress, null, "tasks without plan data keep progress null");
 
   const diskDetail = readDiskTaskDetail({ baseDir: config.state.artifactDir, taskId: t1.taskId });
   assert.equal(diskDetail.task.gitBranch, "feat/task-board");
   assert.ok(diskDetail.task.timeline.length >= 2);
   assert.match(diskDetail.task.output.text, /Finished OK/);
+
+  // Offline snapshot: persisted plan -> extended progress, terminal vs non-terminal entry caps (T10)
+  const manyEntries = Array.from({ length: 15 }, (_, i) => ({
+    content: `Step ${i + 1}`,
+    status: i < 13 ? "done" : i === 13 ? "in_progress" : "pending",
+  }));
+  for (const taskId of [t1.taskId, t2.taskId]) {
+    await writeFile(
+      path.join(hub.store._taskDir(taskId), "acp-events.json"),
+      JSON.stringify({ items: [{ kind: "plan", entries: manyEntries, timestamp: new Date().toISOString() }], plan: manyEntries }),
+      "utf8"
+    );
+  }
+  const diskBoardWithPlan = listDiskBoardTasks({ baseDir: config.state.artifactDir });
+  const terminalProgress = diskBoardWithPlan.columns.completed[0].progress;
+  assert.equal(terminalProgress.done, 13);
+  assert.equal(terminalProgress.total, 15);
+  assert.equal(terminalProgress.percent, 87);
+  assert.equal(terminalProgress.entries.length, PROGRESS_CARD_TERMINAL_ENTRIES);
+  assert.equal(terminalProgress.entriesTruncated, 15 - PROGRESS_CARD_TERMINAL_ENTRIES);
+  assert.deepEqual(terminalProgress.current, { index: 13, content: "Step 14" });
+  const queuedProgress = diskBoardWithPlan.columns.queued[0].progress;
+  assert.equal(queuedProgress.entries.length, PROGRESS_CARD_MAX_ENTRIES);
+  assert.equal(queuedProgress.entriesTruncated, 3);
+  assert.equal(queuedProgress.current.content, "Step 14");
+
+  // Drawer plan step shares the same status normalization (done -> completed)
+  const diskDetailWithPlan = readDiskTaskDetail({ baseDir: config.state.artifactDir, taskId: t1.taskId });
+  const planStep = diskDetailWithPlan.task.timeline.find((s) => s.kind === "plan");
+  assert.ok(planStep, "drawer timeline must include the plan step");
+  assert.equal(planStep.target, "13/15");
+  assert.equal(planStep.planEntries.length, 15);
+  assert.equal(planStep.planEntries[0].status, "completed");
+  assert.equal(planStep.planEntries[13].status, "in_progress");
+});
+
+test("task-board todo progress: status normalization, entry normalization, and extended progress shape", () => {
+  // T1: normalizeTodoStatus vocabulary
+  const statusCases = {
+    completed: "completed",
+    DONE: "completed",
+    " x ": "completed",
+    in_progress: "in_progress",
+    "In-Progress": "in_progress",
+    running: "in_progress",
+    Active: "in_progress",
+    "/": "in_progress",
+    pending: "pending",
+    todo: "pending",
+    planned: "pending",
+    queued: "pending",
+    cancelled: "cancelled",
+    Canceled: "cancelled",
+    skipped: "cancelled",
+    "": "pending",
+    unknown: "pending",
+    _custom_state: "pending",
+  };
+  for (const [raw, expected] of Object.entries(statusCases)) {
+    assert.equal(normalizeTodoStatus(raw), expected, `normalizeTodoStatus(${JSON.stringify(raw)})`);
+  }
+  assert.equal(normalizeTodoStatus(undefined), "pending");
+  assert.equal(normalizeTodoStatus(null), "pending");
+
+  // T2: normalizePlanEntries field priority, empty-drop reindex, truncation, redaction
+  const normalized = normalizePlanEntries([
+    { content: "Primary", title: "ignored", status: "done" },
+    { title: "From title", step: "ignored", status: "active" },
+    { content: "   ", status: "completed" },
+    { step: "From step", status: "skipped" },
+    { text: "From text secret-key=abc123", status: "weird" },
+    { content: "a".repeat(200), status: "pending" },
+    null,
+  ]);
+  assert.deepEqual(
+    normalized.map((e) => e.index),
+    [0, 1, 2, 3, 4]
+  );
+  assert.deepEqual(normalized[0], { index: 0, content: "Primary", status: "completed" });
+  assert.deepEqual(normalized[1], { index: 1, content: "From title", status: "in_progress" });
+  assert.deepEqual(normalized[2], { index: 2, content: "From step", status: "cancelled" });
+  assert.equal(normalized[3].content, "From text secret-key=[REDACTED]");
+  assert.equal(normalized[3].status, "pending");
+  assert.equal(normalized[4].content.length, 120);
+  assert.deepEqual(normalizePlanEntries("oops"), []);
+
+  // T3: extractProgressFromTimeline picks the latest non-empty plan and builds the extended shape
+  const progress = extractProgressFromTimeline({
+    items: [
+      { kind: "plan", entries: [{ content: "Old", status: "pending" }] },
+      { kind: "tool", title: "Read file" },
+      {
+        kind: "plan",
+        entries: [
+          { content: "A", status: "completed" },
+          { content: "B", status: "in_progress" },
+          { content: "C", status: "pending" },
+          { content: "D", status: "cancelled" },
+        ],
+      },
+      { kind: "plan", entries: [] },
+    ],
+  });
+  assert.equal(progress.done, 1);
+  assert.equal(progress.total, 4);
+  assert.equal(progress.percent, 25);
+  assert.deepEqual(progress.current, { index: 1, content: "B" });
+  assert.equal(progress.entries.length, 4);
+  assert.equal(progress.entries[3].status, "cancelled");
+  assert.equal("entriesTruncated" in progress, false);
+
+  const fallback = extractProgressFromTimeline({ items: [{ kind: "tool" }], plan: [{ content: "Only", status: "done" }] });
+  assert.equal(fallback.done, 1);
+  assert.equal(fallback.total, 1);
+  assert.equal(fallback.percent, 100);
+  assert.equal(fallback.current, null);
+
+  assert.equal(extractProgressFromTimeline(null), null);
+  assert.equal(extractProgressFromTimeline({ items: [] }), null);
+  assert.equal(extractProgressFromTimeline({ items: [{ kind: "plan", entries: [{ content: "  " }] }] }), null);
+
+  // T10: truncation keeps `current` even when it falls outside the entries window
+  const many = Array.from({ length: 15 }, (_, i) => ({
+    content: `Step ${i + 1}`,
+    status: i < 13 ? "completed" : i === 13 ? "in_progress" : "pending",
+  }));
+  const liveCard = extractProgressFromTimeline({ items: [{ kind: "plan", entries: many }] });
+  assert.equal(liveCard.entries.length, PROGRESS_CARD_MAX_ENTRIES);
+  assert.equal(liveCard.entriesTruncated, 3);
+  assert.deepEqual(liveCard.current, { index: 13, content: "Step 14" });
+  const terminalCard = extractProgressFromTimeline(
+    { items: [{ kind: "plan", entries: many }] },
+    { maxEntries: PROGRESS_CARD_TERMINAL_ENTRIES }
+  );
+  assert.equal(terminalCard.entries.length, 3);
+  assert.equal(terminalCard.entriesTruncated, 12);
+  assert.ok(terminalCard.current);
 });
 
 test("Task Board HTTP APIs support filtering, pagination, ACP dispatch -> permission approval -> completion, and cancellation", async (t) => {
@@ -199,6 +342,7 @@ rl.on("line", async (line) => {
     const sid = msg.params.sessionId;
     const text = (msg.params.prompt || []).map((b) => b.text || "").join("");
 
+    const advance = text.includes("PLAN_ADVANCE");
     send({
       jsonrpc: "2.0",
       method: "session/update",
@@ -206,13 +350,55 @@ rl.on("line", async (line) => {
         sessionId: sid,
         update: {
           sessionUpdate: "plan",
-          entries: [
-            { content: "Search target files", status: "completed" },
-            { content: "Run verification command", status: "in_progress" },
-          ],
+          entries: advance
+            ? [
+                { content: "Draft plan", status: "pending" },
+                { content: "Apply fix", status: "pending" },
+              ]
+            : [
+                { content: "Search target files", status: "completed" },
+                { content: "Run verification command", status: "in_progress" },
+              ],
         },
       },
     });
+    if (advance) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "plan_update",
+            plan: {
+              type: "items",
+              planId: "plan-main",
+              entries: [
+                { content: "Draft plan", status: "completed" },
+                { content: "Apply fix", status: "in_progress" },
+              ],
+            },
+          },
+        },
+      });
+    }
+    if (text.includes("PLAN_MARKDOWN")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "plan_update", plan: { type: "markdown", planId: "plan-md", content: "Notes only" } },
+        },
+      });
+    }
+    if (text.includes("PLAN_MALFORMED")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "plan", entries: "oops" } },
+      });
+    }
 
     send({
       jsonrpc: "2.0",
@@ -388,7 +574,12 @@ rl.on("line", async (line) => {
   }
   assert.ok(waitingCard, "Dispatched Droid task must move into input_required column");
   assert.equal(waitingCard.pendingPermission?.title, "Run npm test");
-  assert.deepEqual(waitingCard.progress, { done: 1, total: 2 });
+  // T4/T5: waiting-for-permission card carries the full extended progress payload
+  assert.equal(waitingCard.progress.done, 1);
+  assert.equal(waitingCard.progress.total, 2);
+  assert.equal(waitingCard.progress.percent, 50);
+  assert.equal(waitingCard.progress.current?.content, "Run verification command");
+  assert.equal(waitingCard.progress.entries.length, 2);
 
   // Inspect detail drawer payload
   const detailWhileWaiting = await httpJson(port, "GET", `/api/ui/tasks/${liveTaskId}`);
@@ -417,6 +608,9 @@ rl.on("line", async (line) => {
   }
   assert.ok(completedCard, "Approved Droid task must transition to completed column");
   assert.match(completedCard.resultSummary, /Permission decision=allow_once/);
+  assert.equal(completedCard.progress?.done, 1, "completed card keeps the last plan snapshot");
+  assert.equal(completedCard.progress?.total, 2);
+  assert.ok(completedCard.progress.entries.length <= PROGRESS_CARD_TERMINAL_ENTRIES);
 
   // 4. Dispatch a held task and cancel it via POST /api/ui/tasks/:taskId/cancel -> moves to failed column
   const holdDisp = await httpJson(port, "POST", "/api/ui/tasks/dispatch", {
@@ -438,6 +632,43 @@ rl.on("line", async (line) => {
   const cancelledCard = afterCancel.json.columns.failed.find((c) => c.taskId === cancelTaskId);
   assert.ok(cancelledCard, "Cancelled task must appear in failed / cancelled column");
   assert.equal(cancelledCard.status, "cancelled");
+
+  // 5. Plan event parsing robustness (T6-T8): dispatch held tasks and inspect their live cards
+  async function dispatchHeldAndInspect(marker) {
+    const disp = await httpJson(port, "POST", "/api/ui/tasks/dispatch", {
+      engine: "droid",
+      cwd: repoA,
+      title: `Plan ${marker}`,
+      prompt: `${marker} HOLD_FOR_CANCEL`,
+    });
+    assert.equal(disp.status, 200);
+    const taskId = disp.json.task.taskId;
+    let card = null;
+    for (let i = 0; i < 75; i += 1) {
+      const listRes = await httpJson(port, "GET", "/api/ui/tasks?engine=droid");
+      card = Object.values(listRes.json.columns)
+        .flat()
+        .find((c) => c.taskId === taskId);
+      // plan item + tool item => every plan-related event before the tool call has been applied
+      if (card && card.stepCount >= 2) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.ok(card && card.stepCount >= 2, `${marker} task must reach its tool step`);
+    await httpJson(port, "POST", `/api/ui/tasks/${taskId}/cancel`, { message: "cleanup" });
+    return card;
+  }
+
+  const markdownCard = await dispatchHeldAndInspect("PLAN_MARKDOWN");
+  assert.equal(markdownCard.progress?.total, 2, "markdown plan_update must not wipe the items checklist");
+  assert.equal(markdownCard.progress?.done, 1);
+
+  const advanceCard = await dispatchHeldAndInspect("PLAN_ADVANCE");
+  assert.equal(advanceCard.progress?.done, 1, "items plan_update snapshot must advance progress");
+  assert.equal(advanceCard.progress?.total, 2);
+  assert.equal(advanceCard.progress?.current?.content, "Apply fix");
+
+  const malformedCard = await dispatchHeldAndInspect("PLAN_MALFORMED");
+  assert.equal(malformedCard.progress?.total, 2, "malformed plan payload must not overwrite the checklist");
 });
 
 test("Task Board trilingual copy completeness and >=13px UI typography contract", async () => {
@@ -450,6 +681,19 @@ test("Task Board trilingual copy completeness and >=13px UI typography contract"
     }
     assert.ok(copy.desktop?.tasks?.drawer?.timelineHeading, `${lang} missing drawer.timelineHeading`);
     assert.ok(copy.desktop?.tasks?.dispatchModal?.submitBtn, `${lang} missing dispatchModal.submitBtn`);
+    for (const key of [
+      "heading",
+      "currentLabel",
+      "pendingLabel",
+      "completedLabel",
+      "cancelledLabel",
+      "expandBtn",
+      "collapseBtn",
+      "moreSuffix",
+      "progressAria",
+    ]) {
+      assert.ok(copy.desktop?.tasks?.todo?.[key], `${lang} missing desktop.tasks.todo.${key}`);
+    }
   }
 
   const jsxSrc = await readFile(

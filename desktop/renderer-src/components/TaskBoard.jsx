@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Clock,
   Copy,
   Cpu,
@@ -197,6 +198,186 @@ function computeLiveElapsedMs(task, nowMs) {
   return Number(task.elapsedMs || 0);
 }
 
+const TERMINAL_BOARD_COLUMNS = new Set(["completed", "failed"]);
+const TODO_PREVIEW_LIMIT = 2;
+
+function getTodoStatusLabel(status, todoCopy = {}) {
+  if (status === "completed") return todoCopy.completedLabel || "已完成";
+  if (status === "in_progress") return todoCopy.currentLabel || "进行中";
+  if (status === "cancelled") return todoCopy.cancelledLabel || "已取消";
+  return todoCopy.pendingLabel || "待办";
+}
+
+function TodoStatusIcon({ status, terminal = false }) {
+  if (status === "completed") {
+    return <Check size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} text-[#1b8a5a] dark:text-[#3fb984]`} />;
+  }
+  if (status === "in_progress") {
+    return terminal ? (
+      <Square size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} text-muted-foreground`} />
+    ) : (
+      <Loader2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} animate-spin text-[#b8821e] dark:text-[#dfb053]`} />
+    );
+  }
+  if (status === "cancelled") {
+    return <XCircle size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} text-destructive`} />;
+  }
+  return <Circle size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} text-muted-foreground`} />;
+}
+
+function pickTodoPreviewEntries(entries, currentIndex, limit = TODO_PREVIEW_LIMIT) {
+  const hasCurrent = Number.isInteger(currentIndex);
+  const firstOpen = entries.find((e) => e.status !== "completed");
+  const anchor = hasCurrent ? currentIndex : firstOpen ? firstOpen.index : Number.POSITIVE_INFINITY;
+  const ahead = entries
+    .filter((e) => e.index !== currentIndex && e.index >= anchor && e.status !== "completed")
+    .slice(0, limit);
+  const need = limit - ahead.length;
+  const behind = need > 0 ? entries.filter((e) => e.index < anchor && e.status === "completed").slice(-need) : [];
+  return [...behind, ...ahead].sort((a, b) => a.index - b.index);
+}
+
+function TodoEntryRow({ entry, terminal, highlight = false, muted = false, clamp = false, todoCopy }) {
+  const label = getTodoStatusLabel(entry.status, todoCopy);
+  const tone = highlight
+    ? "border-l-2 border-[#e0ac42] pl-1.5 text-foreground dark:border-[#dfb053]"
+    : muted
+    ? "text-muted-foreground"
+    : "text-foreground/85";
+  return (
+    <li className={`flex items-start gap-1.5 text-[13px] leading-snug ${tone}`} title={`${label} · ${entry.content}`}>
+      <span className="inline-flex h-[18px] shrink-0 items-center" title={label}>
+        <TodoStatusIcon status={entry.status} terminal={terminal} />
+      </span>
+      <span
+        className={`min-w-0 flex-1 break-words ${clamp ? "line-clamp-2" : "truncate"} ${
+          entry.status === "cancelled" ? "line-through text-muted-foreground" : ""
+        }`}
+      >
+        {entry.content}
+      </span>
+    </li>
+  );
+}
+
+function TodoProgressBlock({ progress, column, todoCopy = {} }) {
+  const [expanded, setExpanded] = useState(false);
+  const total = Number(progress?.total || 0);
+  if (!progress || total <= 0) return null;
+
+  const done = Math.max(0, Number(progress.done || 0));
+  const percent = Math.min(
+    100,
+    Math.max(0, Number.isFinite(progress.percent) ? progress.percent : Math.round((done / total) * 100))
+  );
+  const entries = Array.isArray(progress.entries) ? progress.entries : [];
+  const truncatedCount = Math.max(0, Number(progress.entriesTruncated || 0));
+  const terminal = TERMINAL_BOARD_COLUMNS.has(column);
+  const current = progress.current && progress.current.content ? progress.current : null;
+
+  const showCurrent = Boolean(current) && column !== "completed";
+  const showPreview = column === "queued" || column === "working" || column === "completed";
+  const previews = showPreview ? pickTodoPreviewEntries(entries, current ? current.index : null) : [];
+  const collapsedVisible = (showCurrent ? 1 : 0) + previews.length;
+  const canExpand = entries.length > 0 && collapsedVisible < total;
+
+  const barCls =
+    column === "completed"
+      ? "bg-[#1b8a5a] dark:bg-[#3fb984]"
+      : column === "failed"
+      ? "bg-muted-foreground/50"
+      : column === "working"
+      ? "bg-[#e0ac42] transition-all dark:bg-[#dfb053]"
+      : "bg-[#e0ac42] dark:bg-[#dfb053]";
+  const ariaLabel = (todoCopy.progressAria || "执行计划进度 {done}/{total}")
+    .replace("{done}", String(done))
+    .replace("{total}", String(total));
+
+  return (
+    <div role="group" aria-label={ariaLabel} className="rounded-[2px] border border-border bg-muted/35 px-2 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground/90">
+          <ListChecks size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+          <span className="truncate">{todoCopy.heading || "执行计划"}</span>
+        </span>
+        <span className="shrink-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+          {done}/{total} · {percent}%
+        </span>
+      </div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-[1px] bg-foreground/12">
+        <div className={`h-full ${barCls}`} style={{ width: `${percent}%` }} />
+      </div>
+
+      {expanded ? (
+        <ul className="mt-1.5 flex max-h-44 flex-col gap-1 overflow-y-auto">
+          {entries.map((entry) => {
+            const isCurrent = Boolean(current) && entry.index === current.index;
+            return (
+              <TodoEntryRow
+                key={entry.index}
+                entry={entry}
+                terminal={terminal}
+                highlight={isCurrent && !terminal}
+                muted={isCurrent && terminal}
+                clamp
+                todoCopy={todoCopy}
+              />
+            );
+          })}
+          {truncatedCount > 0 && (
+            <li className="pl-5 font-mono text-[13px] text-muted-foreground">
+              {(todoCopy.moreSuffix || "+{n} 项").replace("{n}", String(truncatedCount))}
+            </li>
+          )}
+        </ul>
+      ) : (
+        (showCurrent || previews.length > 0) && (
+          <ul className="mt-1.5 flex flex-col gap-1">
+            {showCurrent && (
+              <TodoEntryRow
+                entry={{ index: current.index, content: current.content, status: "in_progress" }}
+                terminal={terminal}
+                highlight={!terminal}
+                muted={terminal}
+                todoCopy={todoCopy}
+              />
+            )}
+            {previews.map((entry) => (
+              <TodoEntryRow key={entry.index} entry={entry} terminal={terminal} todoCopy={todoCopy} />
+            ))}
+          </ul>
+        )
+      )}
+
+      {canExpand && (
+        <div className="mt-1 flex justify-center">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="inline-flex h-6 items-center gap-1 rounded-[2px] px-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>
+              {expanded
+                ? todoCopy.collapseBtn || "收起清单"
+                : (todoCopy.expandBtn || "展开全部 {n} 项").replace("{n}", String(total))}
+            </span>
+            {expanded ? (
+              <ChevronDown size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+            ) : (
+              <ChevronRight size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TaskCard = React.memo(function TaskCard({
   task,
   nowMs,
@@ -223,10 +404,6 @@ const TaskCard = React.memo(function TaskCard({
       ? (task.pendingPermission?.options || []).filter((o) => /^answer_\d+$/.test(o.optionId)).slice(0, 3)
       : [];
   const canDelete = typeof onDelete === "function" && (isFailed || isCompleted || task.staleWarning === "process_exited");
-  const pct =
-    task.progress && task.progress.total > 0
-      ? Math.min(100, Math.round((task.progress.done / task.progress.total) * 100))
-      : null;
 
   return (
     <div
@@ -297,27 +474,19 @@ const TaskCard = React.memo(function TaskCard({
         </div>
       )}
 
-      {/* Working: current action + progress */}
+      {/* Working: current action */}
       {isWorking && task.currentAction?.text && (
         <div className="rounded-[2px] border border-border bg-muted/35 px-2 py-1.5 text-[13px] text-foreground/90">
           <div className="flex items-center gap-1.5">
             <Loader2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} animate-spin text-[#b8821e] dark:text-[#dfb053]`} />
             <span className="truncate">{task.currentAction.text}</span>
           </div>
-          {pct !== null && (
-            <div className="mt-1.5 flex items-center gap-2">
-              <div className="h-1.5 flex-1 overflow-hidden rounded-[1px] bg-foreground/12">
-                <div
-                  className="h-full bg-[#e0ac42] transition-all dark:bg-[#dfb053]"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <span className="shrink-0 font-mono text-[13px] text-muted-foreground tabular-nums">
-                {task.progress.done}/{task.progress.total}
-              </span>
-            </div>
-          )}
         </div>
+      )}
+
+      {/* Todo plan progress (all columns, whenever plan data exists) */}
+      {task.progress && task.progress.total > 0 && (
+        <TodoProgressBlock progress={task.progress} column={task.column} todoCopy={tCopy.todo} />
       )}
 
       {/* Input required: agent question (ACP elicitation) -> quick answers or open drawer */}
@@ -1529,9 +1698,23 @@ export function TaskBoard({
                                   {Array.isArray(step.planEntries) && step.planEntries.length > 0 ? (
                                     <ul className="flex flex-col gap-1">
                                       {step.planEntries.map((pe, pIdx) => (
-                                        <li key={pIdx} className="flex items-start gap-2 font-mono text-[13px]">
-                                          <span className="shrink-0 text-muted-foreground">[{pe.status}]</span>
-                                          <span className="text-foreground">{pe.content}</span>
+                                        <li key={pIdx} className="flex items-start gap-2 text-[13px]">
+                                          <span
+                                            className="inline-flex h-[18px] shrink-0 items-center"
+                                            title={getTodoStatusLabel(pe.status, tCopy.todo)}
+                                          >
+                                            <TodoStatusIcon
+                                              status={pe.status}
+                                              terminal={detail?.status === "completed" || detail?.status === "failed" || detail?.status === "cancelled"}
+                                            />
+                                          </span>
+                                          <span
+                                            className={`break-words ${
+                                              pe.status === "cancelled" ? "text-muted-foreground line-through" : "text-foreground"
+                                            }`}
+                                          >
+                                            {pe.content}
+                                          </span>
                                         </li>
                                       ))}
                                     </ul>

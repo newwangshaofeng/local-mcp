@@ -8,6 +8,44 @@ import { normalizeToolStep } from "./tool-normalizer.js";
 export const TASK_BOARD_COLUMNS = ["queued", "working", "input_required", "completed", "failed"];
 const DEFAULT_TERMINAL_LIMIT = 20;
 const MAX_TASK_SCAN = 500;
+export const PROGRESS_CARD_MAX_ENTRIES = 12;
+export const PROGRESS_CARD_TERMINAL_ENTRIES = 3;
+const TODO_CONTENT_MAX_CHARS = 120;
+
+const TODO_STATUS_MAP = new Map([
+  ["completed", "completed"],
+  ["done", "completed"],
+  ["x", "completed"],
+  ["in_progress", "in_progress"],
+  ["in-progress", "in_progress"],
+  ["running", "in_progress"],
+  ["active", "in_progress"],
+  ["/", "in_progress"],
+  ["pending", "pending"],
+  ["todo", "pending"],
+  ["planned", "pending"],
+  ["queued", "pending"],
+  ["cancelled", "cancelled"],
+  ["canceled", "cancelled"],
+  ["skipped", "cancelled"],
+]);
+
+export function normalizeTodoStatus(raw) {
+  const key = String(raw ?? "").trim().toLowerCase();
+  return TODO_STATUS_MAP.get(key) || "pending";
+}
+
+export function normalizePlanEntries(rawEntries) {
+  if (!Array.isArray(rawEntries)) return [];
+  const out = [];
+  for (const e of rawEntries) {
+    const raw = e?.content || e?.title || e?.step || e?.text || "";
+    const content = sanitizeSensitiveText(String(raw)).trim().slice(0, TODO_CONTENT_MAX_CHARS);
+    if (!content) continue;
+    out.push({ index: out.length, content, status: normalizeTodoStatus(e?.status) });
+  }
+  return out;
+}
 
 function readJsonSafe(filePath) {
   if (!filePath || !existsSync(filePath)) return null;
@@ -136,7 +174,7 @@ function normalizePermissionFromTask(task, livePerm = null) {
   return null;
 }
 
-function extractProgressFromTimeline(acpEvents) {
+export function extractProgressFromTimeline(acpEvents, { maxEntries = PROGRESS_CARD_MAX_ENTRIES } = {}) {
   if (!acpEvents || !Array.isArray(acpEvents.items)) return null;
   let latestEntries = null;
   for (let i = acpEvents.items.length - 1; i >= 0; i -= 1) {
@@ -150,12 +188,22 @@ function extractProgressFromTimeline(acpEvents) {
     latestEntries = acpEvents.plan;
   }
   if (!latestEntries || latestEntries.length === 0) return null;
-  const total = latestEntries.length;
-  const done = latestEntries.filter((e) => {
-    const st = String(e?.status || "").toLowerCase();
-    return st === "completed" || st === "done";
-  }).length;
-  return { done, total };
+  const entries = normalizePlanEntries(latestEntries);
+  if (entries.length === 0) return null;
+  const total = entries.length;
+  const done = entries.filter((e) => e.status === "completed").length;
+  const active = entries.find((e) => e.status === "in_progress");
+  const limit = Math.max(0, Math.floor(Number(maxEntries) || 0));
+  const shown = entries.slice(0, limit);
+  const progress = {
+    done,
+    total,
+    percent: total > 0 ? Math.round((done / total) * 100) : 0,
+    current: active ? { index: active.index, content: active.content } : null,
+    entries: shown,
+  };
+  if (total > shown.length) progress.entriesTruncated = total - shown.length;
+  return progress;
 }
 
 function extractCurrentActionFromTimeline(acpEvents, task) {
@@ -250,7 +298,9 @@ function buildTaskCard(task, { acpEvents = null, livePerm = null, hasLiveRun = f
   const column = mapTaskToBoardColumn(task, { hasLiveRun });
   const pendingPermission = task.status === "input_required" ? normalizePermissionFromTask(task, livePerm) : null;
   const currentAction = column === "working" || column === "queued" ? extractCurrentActionFromTimeline(acpEvents, task) : null;
-  const progress = extractProgressFromTimeline(acpEvents);
+  const progress = extractProgressFromTimeline(acpEvents, {
+    maxEntries: isTerminal ? PROGRESS_CARD_TERMINAL_ENTRIES : PROGRESS_CARD_MAX_ENTRIES,
+  });
 
   const hasPid = typeof task.pid === "number" && task.pid > 0;
   const processAlive = hasPid ? isPidAlive(task.pid) : hasLiveRun;
@@ -386,11 +436,8 @@ function buildExecutionTimeline(task, acpEvents, outputText = "") {
           hasDetail: txt.length > 80,
         });
       } else if (ev.kind === "plan" && Array.isArray(ev.entries)) {
-        const entries = ev.entries.map((e) => ({
-          content: sanitizeSensitiveText(String(e?.content || e?.title || "")),
-          status: String(e?.status || "pending"),
-        }));
-        const done = entries.filter((e) => e.status === "completed" || e.status === "done").length;
+        const entries = normalizePlanEntries(ev.entries).map(({ content, status }) => ({ content, status }));
+        const done = entries.filter((e) => e.status === "completed").length;
         const planText = entries.map((e, i) => `${i + 1}. [${e.status}] ${e.content}`).join("\n");
         steps.push({
           id: `${task.taskId}:plan:${idx}`,
