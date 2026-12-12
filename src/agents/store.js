@@ -432,6 +432,20 @@ export class AgentStore {
     return out;
   }
 
+  /**
+   * Permanently remove a task (meta, output log, ACP timeline) and drop it from the index.
+   * Callers decide whether the task may be deleted (e.g. only terminal tasks from the board).
+   */
+  deleteTask(taskId) {
+    const dir = this._taskDir(taskId);
+    const order = this._loadTasksIndex();
+    const kept = order.filter((id) => id !== taskId);
+    const existed = existsSync(dir) || kept.length !== order.length;
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    if (kept.length !== order.length) this._saveTasksIndex(kept);
+    return existed;
+  }
+
   pruneExpiredTasks() {
     const order = this._loadTasksIndex();
     const kept = [];

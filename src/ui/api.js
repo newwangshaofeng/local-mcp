@@ -1133,6 +1133,21 @@ export function createUiRouter({
       return true;
     }
 
+    if (req.method === "POST" && pathname === "/api/ui/tasks/delete") {
+      try {
+        const body = await readJsonBody(req);
+        const result = await taskBoard.deleteTasks({
+          taskIds: Array.isArray(body.taskIds) ? body.taskIds.map((id) => String(id || "")) : [],
+          column: String(body.column || ""),
+        });
+        await audit.record({ tool: "ui_task_delete", ok: true, authKind: "ui-session" });
+        sendJson(res, 200, result, SECURITY_HEADERS);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err?.message || "Failed to delete tasks" }, SECURITY_HEADERS);
+      }
+      return true;
+    }
+
     const taskDetailMatch = pathname.match(/^\/api\/ui\/tasks\/(tsk_[a-f0-9]{16})(?:\/(cancel|permission))?$/);
     if (taskDetailMatch) {
       const taskId = taskDetailMatch[1];
@@ -1179,6 +1194,9 @@ export function createUiRouter({
             allow: typeof body.allow === "boolean" ? body.allow : undefined,
             cancelled: Boolean(body.cancelled),
             message: String(body.message || ""),
+            ...(body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
+              ? { answers: body.answers }
+              : {}),
           });
           await audit.record({ tool: "ui_task_permission", taskId, ok: true, authKind: "ui-session" });
           sendJson(res, 200, result, SECURITY_HEADERS);

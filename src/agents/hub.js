@@ -240,7 +240,16 @@ export class AgentHub {
     this.reconcileStaleTasks();
   }
 
-  respondToAcpPermission({ taskId = "", sessionId = "", requestId = "", optionId = "", allow, cancelled = false } = {}) {
+  respondToAcpPermission({
+    taskId = "",
+    sessionId = "",
+    requestId = "",
+    optionId = "",
+    allow,
+    cancelled = false,
+    answers = null,
+    message = "",
+  } = {}) {
     return this.acpManager.respondToPermission({
       taskId,
       sessionId,
@@ -248,6 +257,8 @@ export class AgentHub {
       optionId,
       allow,
       cancelled,
+      answers,
+      message,
     });
   }
 
@@ -1945,13 +1956,18 @@ export class AgentHub {
       (existingTaskBefore.inputRequests?.acp_permission || this.acpManager.hasPendingPermission(task_id))
     ) {
       const pendingPerm = existingTaskBefore.inputRequests?.acp_permission || {};
-      const parsed = parsePermissionReplyMessage(message, pendingPerm.options || []);
+      // Agent questions (ACP elicitation) take the reply text itself as the answer.
+      const parsed =
+        pendingPerm.kind === "question"
+          ? { matched: Boolean(String(message || "").trim()), message: String(message || "") }
+          : parsePermissionReplyMessage(message, pendingPerm.options || []);
       if (parsed.matched) {
         const permRes = this.acpManager.respondToPermission({
           taskId: task_id,
           optionId: parsed.optionId || "",
           allow: parsed.allow,
           cancelled: Boolean(parsed.cancelled),
+          ...(parsed.message ? { message: parsed.message } : {}),
         });
         if (permRes.ok) {
           const latestTask = this.store.getTask(task_id) || existingTaskBefore;

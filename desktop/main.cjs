@@ -2231,6 +2231,8 @@ async function doOpenDir(){
           return await this.runtime.cancelTask(payload?.taskId, payload || {});
         case "respondTaskPermission":
           return await this.runtime.respondTaskPermission(payload?.taskId, payload || {});
+        case "deleteTasks":
+          return await this.runtime.deleteTasks(payload || {});
         case "dispatchTask":
           return await this.runtime.dispatchTask(payload || {});
         case "getTaskDispatchOptions":

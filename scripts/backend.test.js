@@ -9893,6 +9893,89 @@ test("mesh.mjs projects/--project/--new-session CLI and AgentHub/UI router proje
   assert.equal(created.task.sessionId, "new-proj-sid");
 });
 
+test("ACP elicitation questions map to board answers and finished tasks can be deleted from the board", async t => {
+  const { buildElicitationRequest, resolveElicitationDecision, ELICITATION_DECLINE_OPTION } = await import("../src/agents/acp-runner.js");
+  const { AgentStore } = await import("../src/agents/store.js");
+  const { deleteTasksFromStore, isTaskDeletable } = await import("../src/ui/task-board.js");
+
+  // 1. Multi-question form schema -> normalized questions, no quick options (only decline)
+  const multi = buildElicitationRequest({
+    message: "Configure cleanup",
+    requestedSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "array", title: "Scope", items: { enum: ["worktree", "branch", "remote"] } },
+        confirm: { type: "boolean", title: "Proceed?" },
+        note: { type: "string", title: "Note", description: "Free text" },
+        level: { type: "string", oneOf: [{ const: "low", title: "Low" }, { const: "high", title: "High" }], default: "low" },
+      },
+      required: ["scope", "confirm"],
+    },
+  });
+  assert.equal(multi.title, "Configure cleanup");
+  assert.deepEqual(multi.questions.map(q => [q.key, q.type, q.required]), [
+    ["scope", "multi", true],
+    ["confirm", "boolean", true],
+    ["note", "text", false],
+    ["level", "choice", false],
+  ]);
+  assert.deepEqual(multi.questions[3].choices.map(c => c.label), ["Low", "High"]);
+  assert.deepEqual(multi.options.map(o => o.optionId), [ELICITATION_DECLINE_OPTION]);
+
+  const accepted = resolveElicitationDecision(multi, { answers: { scope: ["worktree", "Branch"], confirm: "yes", note: "ok" } });
+  assert.deepEqual(accepted.result, { action: "accept", content: { scope: ["worktree", "branch"], confirm: true, note: "ok", level: "low" } });
+  assert.match(resolveElicitationDecision(multi, { answers: { scope: ["remote"] } }).error, /Proceed\?/);
+  assert.deepEqual(resolveElicitationDecision(multi, { cancelled: true }).result, { action: "cancel" });
+  assert.deepEqual(resolveElicitationDecision(multi, { message: "decline" }).result, { action: "decline" });
+  assert.deepEqual(resolveElicitationDecision(multi, { allow: false }).result, { action: "decline" });
+
+  // 2. Single choice question -> quick answer options; free-text "other" answers pass through
+  const single = buildElicitationRequest({
+    message: "Next step?",
+    requestedSchema: { type: "object", properties: { pick: { type: "string", enum: ["a", "b"] } }, required: ["pick"] },
+  });
+  assert.deepEqual(single.options.map(o => o.optionId), ["answer_0", "answer_1", ELICITATION_DECLINE_OPTION]);
+  assert.deepEqual(resolveElicitationDecision(single, { optionId: "answer_1" }).result.content, { pick: "b" });
+  assert.deepEqual(resolveElicitationDecision(single, { message: "2" }).result.content, { pick: "b" });
+  assert.deepEqual(resolveElicitationDecision(single, { message: "something else" }).result.content, { pick: "something else" });
+  assert.deepEqual(resolveElicitationDecision(single, { message: "cancel" }).result, { action: "cancel" });
+  const stopChoice = buildElicitationRequest({ requestedSchema: { properties: { s: { enum: ["go", "stop"] } } } });
+  assert.deepEqual(resolveElicitationDecision(stopChoice, { message: "Stop" }).result.content, { s: "stop" });
+  assert.deepEqual(resolveElicitationDecision(single, { allow: true }).result.content, { pick: "a" });
+
+  // 3. Deleting tasks: terminal tasks and column clears are removed; live/running tasks are protected
+  const dir = await temporary(t);
+  const store = new AgentStore(dir);
+  const done = store.createTask({ engine: "droid", prompt: "done", status: "completed", statusMessage: "ok" });
+  const failed = store.createTask({ engine: "droid", prompt: "failed", status: "failed", statusMessage: "boom" });
+  const cancelled = store.createTask({ engine: "droid", prompt: "cancelled", status: "cancelled", statusMessage: "stop" });
+  const running = store.createTask({ engine: "droid", prompt: "running", pid: process.pid });
+  const live = store.createTask({ engine: "droid", prompt: "live acp" });
+  const stale = store.createTask({ engine: "droid", prompt: "stale", pid: 2147483646 });
+  const isLive = id => id === live.taskId;
+
+  assert.equal(isTaskDeletable(store.getTask(done.taskId)), true);
+  assert.equal(isTaskDeletable(store.getTask(running.taskId)), false);
+  assert.equal(isTaskDeletable(store.getTask(live.taskId), { isLive }), false);
+  assert.equal(isTaskDeletable(store.getTask(stale.taskId)), true);
+
+  const single1 = deleteTasksFromStore(store, { taskIds: [done.taskId, running.taskId, live.taskId, "tsk_0000000000000000"], isLive });
+  assert.deepEqual(single1.deleted, [done.taskId]);
+  assert.deepEqual(single1.skipped.map(s => s.reason).sort(), ["not_found", "task_active", "task_active"]);
+  assert.equal(store.getTask(done.taskId), null);
+  assert.equal(existsSync(path.join(store.tasksDir, done.taskId)), false);
+  assert.ok(!store._loadTasksIndex().includes(done.taskId));
+  assert.ok(!(await readFile(store.tasksIndexPath, "utf8")).includes(done.taskId));
+
+  const cleared = deleteTasksFromStore(store, { column: "failed", isLive });
+  assert.deepEqual(cleared.deleted.sort(), [failed.taskId, cancelled.taskId].sort());
+  assert.ok(store.getTask(running.taskId));
+  assert.ok(store.getTask(live.taskId));
+  assert.throws(() => deleteTasksFromStore(store, { column: "working" }), /cannot be cleared/);
+  assert.throws(() => deleteTasksFromStore(store, { taskIds: [] }), /No tasks/);
+  assert.deepEqual(deleteTasksFromStore(store, { taskIds: [stale.taskId] }).deleted, [stale.taskId]);
+});
+
 test("createOrRegisterAgentProject registers zero-session projects idempotently across all 11 engines and guards drive roots", async (t) => {
   const { createOrRegisterAgentProject, discoverAgentProjects, resolveDefaultCreateParent } = await import("../src/agents/projects.js");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");

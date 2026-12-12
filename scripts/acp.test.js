@@ -1112,6 +1112,40 @@ rl.on("line", async (line) => {
   }
   if (msg.method === "session/prompt") {
     const sid = msg.params.sessionId;
+    if (mode === "ask") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "tool_call", toolCallId: "tc_ask_1", name: "AskUser", title: "Ask User", kind: "other", status: "pending" },
+        },
+      });
+      let answer;
+      try {
+        answer = await reqClient("elicitation/create", {
+          sessionId: sid,
+          mode: "form",
+          message: "Fast-forward local main first?",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              choice: { type: "string", title: "Next step", enum: ["ff", "stop"], enumNames: ["Fast-forward", "Stop"] },
+            },
+            required: ["choice"],
+          },
+        });
+      } catch (err) {
+        answer = { error: String(err && err.message ? err.message : err) };
+      }
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer=" + JSON.stringify(answer) } } },
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       method: "session/update",
@@ -1304,4 +1338,45 @@ rl.on("line", async (line) => {
   });
   const doneFallback = await waitDone(tFallback.task.taskId);
   assert.match(doneFallback.result?.summary || "", /events=resume:existing-sess-99,load:existing-sess-99;/);
+
+  // 3c. Form elicitation (Droid AskUser) must pause the task as input_required instead of auto-cancelling,
+  // then deliver the board / agent_notify answer back to the agent.
+  const waitQuestion = async (taskId) => {
+    for (let i = 0; i < 100; i += 1) {
+      const task = hub.store.getTask(taskId);
+      if (task?.status === "input_required" && hub.acpManager.hasPendingPermission(taskId)) return task;
+      if (task && (task.status === "completed" || task.status === "failed" || task.status === "cancelled")) {
+        throw new Error(`Task ${taskId} ended (${task.status}) before asking: ${task.statusMessage}`);
+      }
+      await new Promise((r2) => setTimeout(r2, 30));
+    }
+    throw new Error(`Timed out waiting for question on ${taskId}`);
+  };
+  const askRuns = [
+    { reply: { optionId: "answer_0" }, expect: /answer=\{"action":"accept","content":\{"choice":"ff"\}\}/ },
+    { reply: { message: "Stop" }, expect: /answer=\{"action":"accept","content":\{"choice":"stop"\}\}/ },
+    { reply: { optionId: "elicitation_decline" }, expect: /answer=\{"action":"decline"\}/ },
+  ];
+  mockDroidMode = "ask";
+  for (const run of askRuns) {
+    for (const key of [...hub.acpManager.clients.keys()]) {
+      await hub.acpManager.evictPoolEntry(key);
+    }
+    const tAsk = await hub.dispatchTask({ engine: "droid", prompt: "Ask me first", cwd: workDir, from_agent: "tester" });
+    const waiting = await waitQuestion(tAsk.task.taskId);
+    const perm = waiting.inputRequests?.acp_permission;
+    assert.equal(perm?.kind, "question");
+    assert.equal(perm?.title, "Fast-forward local main first?");
+    assert.equal(perm?.questions?.[0]?.key, "choice");
+    assert.deepEqual(perm?.questions?.[0]?.choices.map((c) => c.label), ["Fast-forward", "Stop"]);
+    assert.deepEqual(perm?.options.map((o) => o.optionId), ["answer_0", "answer_1", "elicitation_decline"]);
+    // Required answer missing -> rejected without resolving the pending question
+    assert.equal(hub.acpManager.respondToPermission({ taskId: tAsk.task.taskId, answers: {} }).ok, false);
+    assert.equal(hub.acpManager.hasPendingPermission(tAsk.task.taskId), true);
+    const res = hub.acpManager.respondToPermission({ taskId: tAsk.task.taskId, ...run.reply });
+    assert.equal(res.ok, true, res.error);
+    const done = await waitDone(tAsk.task.taskId);
+    assert.equal(done.status, "completed");
+    assert.match(done.result?.summary || "", run.expect);
+  }
 });

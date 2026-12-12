@@ -7416,9 +7416,30 @@ class RuntimeManager extends EventEmitter {
         ...(typeof payload.allow === "boolean" ? { allow: payload.allow } : {}),
         ...(payload.cancelled ? { cancelled: true } : {}),
         ...(payload.message ? { message: String(payload.message) } : {}),
+        ...(payload.answers && typeof payload.answers === "object" && !Array.isArray(payload.answers)
+          ? { answers: payload.answers }
+          : {}),
       },
       timeoutMs: 12000,
     });
+  }
+
+  async deleteTasks(payload = {}) {
+    const taskIds = (Array.isArray(payload.taskIds) ? payload.taskIds : payload.taskId ? [payload.taskId] : [])
+      .map((id) => String(id || "").trim())
+      .filter(Boolean);
+    const column = String(payload.column || "").trim();
+    if (taskIds.length === 0 && !column) throw new Error("Missing taskIds");
+    if (this._canReachBackendUi()) {
+      return await this._fetchBackendUiJson("/api/ui/tasks/delete", {
+        method: "POST",
+        body: { taskIds, ...(column ? { column } : {}) },
+        timeoutMs: 12000,
+      });
+    }
+    // Backend offline: only finished/stale tasks are removed straight from disk.
+    const { deleteDiskBoardTasks } = await this.importAppModule("src", "ui", "task-board.js");
+    return deleteDiskBoardTasks({ baseDir: this.artifactDir, taskIds, column });
   }
 
   async dispatchTask(payload = {}) {

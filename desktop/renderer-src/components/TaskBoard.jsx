@@ -19,6 +19,7 @@ import {
   Globe,
   ListChecks,
   Loader2,
+  MessageSquare,
   Play,
   Plus,
   RefreshCw,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  Trash2,
   Wrench,
   X,
   XCircle,
@@ -204,6 +206,9 @@ const TaskCard = React.memo(function TaskCard({
   engineNames,
   onSelect,
   onPermission,
+  onDelete,
+  deleteArmed = false,
+  deleting = false,
 }) {
   const elapsedText = formatElapsedMs(computeLiveElapsedMs(task, nowMs));
   const relUpdated = formatRelativeTime(task.lastUpdatedAt || task.createdAt, tCopy);
@@ -212,6 +217,12 @@ const TaskCard = React.memo(function TaskCard({
   const isWorking = task.column === "working";
   const isFailed = task.column === "failed";
   const isCompleted = task.column === "completed";
+  const isQuestion = task.pendingPermission?.kind === "question";
+  const quickAnswers =
+    isQuestion && (task.pendingPermission?.questions?.length || 0) <= 1
+      ? (task.pendingPermission?.options || []).filter((o) => /^answer_\d+$/.test(o.optionId)).slice(0, 3)
+      : [];
+  const canDelete = typeof onDelete === "function" && (isFailed || isCompleted || task.staleWarning === "process_exited");
   const pct =
     task.progress && task.progress.total > 0
       ? Math.min(100, Math.round((task.progress.done / task.progress.total) * 100))
@@ -309,8 +320,48 @@ const TaskCard = React.memo(function TaskCard({
         </div>
       )}
 
+      {/* Input required: agent question (ACP elicitation) -> quick answers or open drawer */}
+      {isWaiting && isQuestion && (
+        <div className="flex flex-col gap-2 rounded-[2px] border border-amber-600/45 bg-amber-500/10 p-2">
+          <div className="line-clamp-3 text-[13px] leading-snug text-foreground">
+            {task.pendingPermission?.title || tCopy.drawer.questionFallbackTitle}
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {quickAnswers.map((opt) => (
+              <Button
+                key={opt.optionId}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 max-w-full px-2 text-[13px]"
+                title={opt.name}
+                disabled={busyAction}
+                onClick={() =>
+                  onPermission(task, { optionId: opt.optionId, requestId: task.pendingPermission?.requestId || "" })
+                }
+              >
+                <span className="truncate">{opt.name}</span>
+              </Button>
+            ))}
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 gap-1 bg-[#dfb053] px-2 text-[13px] font-semibold text-[#16130d] hover:bg-[#d3a142]"
+              onClick={() => onSelect(task.taskId)}
+            >
+              <MessageSquare size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+              <span>{tCopy.answerBtn}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Input required: permission summary + inline allow / deny */}
-      {isWaiting && (
+      {isWaiting && !isQuestion && (
         <div className="flex flex-col gap-2 rounded-[2px] border border-amber-600/45 bg-amber-500/10 p-2">
           <div className="line-clamp-2 text-[13px] leading-snug text-foreground">
             {task.pendingPermission?.title || task.statusMessage || tCopy.drawer.permissionFallbackTitle}
@@ -374,11 +425,177 @@ const TaskCard = React.memo(function TaskCard({
         <span className="truncate">
           {task.stepCount > 0 ? (tCopy.stepsUnit || "{n} 步").replace("{n}", String(task.stepCount)) : task.transport ? task.transport.toUpperCase() : "—"}
         </span>
-        <span className="shrink-0">{relUpdated}</span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span>{relUpdated}</span>
+          {canDelete && (
+            <button
+              type="button"
+              aria-label={tCopy.deleteAria}
+              title={tCopy.deleteAria}
+              disabled={deleting}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(task);
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+              className={`inline-flex h-6 items-center gap-1 rounded-[2px] border px-1 text-[13px] transition-colors disabled:opacity-50 ${
+                deleteArmed
+                  ? "border-destructive/60 bg-destructive/10 text-destructive"
+                  : "border-transparent text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+              }`}
+            >
+              {deleting ? (
+                <Loader2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} animate-spin`} />
+              ) : (
+                <Trash2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+              )}
+              {deleteArmed && <span>{tCopy.deleteConfirmBtn}</span>}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
 });
+
+function QuestionForm({ perm, busy, tCopy, pushToast, onSubmit, onDecline }) {
+  const questions = Array.isArray(perm?.questions) ? perm.questions : [];
+  const [picked, setPicked] = useState({});
+  const [texts, setTexts] = useState({});
+
+  const toggle = (q, idx) =>
+    setPicked((prev) => {
+      if (q.type === "multi") {
+        const cur = Array.isArray(prev[q.key]) ? prev[q.key] : [];
+        return { ...prev, [q.key]: cur.includes(idx) ? cur.filter((i) => i !== idx) : [...cur, idx] };
+      }
+      return { ...prev, [q.key]: prev[q.key] === idx ? undefined : idx };
+    });
+
+  const submit = () => {
+    const answers = {};
+    for (const q of questions) {
+      const choices = Array.isArray(q.choices) ? q.choices : [];
+      const text = String(texts[q.key] ?? "").trim();
+      if (q.type === "multi") {
+        const vals = (Array.isArray(picked[q.key]) ? picked[q.key] : [])
+          .map((i) => choices[i]?.value)
+          .filter((v) => v !== undefined);
+        if (text) vals.push(text);
+        if (vals.length > 0) answers[q.key] = vals;
+      } else if (choices.length > 0) {
+        if (text) answers[q.key] = text;
+        else if (picked[q.key] !== undefined && choices[picked[q.key]]) answers[q.key] = choices[picked[q.key]].value;
+      } else if (text) {
+        answers[q.key] = text;
+      }
+    }
+    if (questions.some((q) => q.required && answers[q.key] === undefined && q.default === undefined)) {
+      pushToast?.(tCopy.answerRequiredToast, true);
+      return;
+    }
+    onSubmit(answers);
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-[2px] border-2 border-amber-600/60 bg-amber-500/10 p-3.5 dark:border-amber-400/55">
+      <div className="flex items-center gap-2 text-[14px] font-semibold text-amber-800 dark:text-amber-300">
+        <MessageSquare size={ICON_SIZE.md} strokeWidth={ICON_STROKE} className={ICON_CLS.md} />
+        <span>{tCopy.drawer.questionHeading}</span>
+      </div>
+      <div className="text-[13.5px] whitespace-pre-wrap break-words text-foreground select-text">
+        {perm?.title || tCopy.drawer.questionFallbackTitle}
+      </div>
+      {questions.map((q) => {
+        const choices = Array.isArray(q.choices) ? q.choices : [];
+        return (
+          <div key={q.key} className="flex flex-col gap-1.5 rounded-[2px] border border-border bg-background/70 p-2.5">
+            {(questions.length > 1 || q.label !== perm?.title) && (
+              <div className="text-[13.5px] font-semibold break-words text-foreground">
+                {q.label}
+                {q.required ? " *" : ""}
+              </div>
+            )}
+            {q.description && (
+              <div className="text-[13px] whitespace-pre-wrap break-words text-muted-foreground">{q.description}</div>
+            )}
+            {choices.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {choices.map((c, idx) => {
+                  const sel = q.type === "multi" ? (picked[q.key] || []).includes(idx) : picked[q.key] === idx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => toggle(q, idx)}
+                      className={`flex items-start gap-2 rounded-[2px] border px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                        sel
+                          ? "border-[#b8821e] bg-[#dfb053]/20 text-foreground dark:border-[#dfb053]"
+                          : "border-border text-foreground hover:border-foreground/50"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 flex size-3.5 shrink-0 items-center justify-center border ${
+                          q.type === "multi" ? "rounded-[2px]" : "rounded-full"
+                        } ${sel ? "border-[#b8821e] bg-[#dfb053] dark:border-[#dfb053]" : "border-foreground/40"}`}
+                      >
+                        {sel && <Check size={10} strokeWidth={3} className="text-[#16130d]" />}
+                      </span>
+                      <span className="break-words">{c.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {q.type !== "boolean" &&
+              (q.type === "text" ? (
+                <Textarea
+                  rows={2}
+                  value={texts[q.key] ?? ""}
+                  disabled={busy}
+                  placeholder={tCopy.drawer.answerPlaceholder}
+                  className="min-h-[64px] text-[13px]"
+                  onChange={(e) => setTexts((prev) => ({ ...prev, [q.key]: e.target.value }))}
+                />
+              ) : (
+                <Input
+                  value={texts[q.key] ?? ""}
+                  disabled={busy}
+                  inputMode={q.type === "number" ? "decimal" : undefined}
+                  placeholder={choices.length > 0 ? tCopy.drawer.otherAnswerPlaceholder : tCopy.drawer.answerPlaceholder}
+                  className="h-8 text-[13px]"
+                  onChange={(e) => setTexts((prev) => ({ ...prev, [q.key]: e.target.value }))}
+                />
+              ))}
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button
+          type="button"
+          size="sm"
+          className="gap-1.5 bg-[#dfb053] text-[13px] font-semibold text-[#16130d] hover:bg-[#d3a142]"
+          disabled={busy}
+          onClick={submit}
+        >
+          <Send size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+          <span>{tCopy.drawer.submitAnswerBtn}</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="border-destructive/50 text-[13px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+          disabled={busy}
+          onClick={onDecline}
+        >
+          {tCopy.drawer.declineAnswerBtn}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function TaskBoard({
   api,
@@ -407,6 +624,9 @@ export function TaskBoard({
   const [expandedSteps, setExpandedSteps] = useState(() => new Set());
   const [actionBusyTaskId, setActionBusyTaskId] = useState("");
   const [stoppingTask, setStoppingTask] = useState(false);
+  const [armedDeleteKey, setArmedDeleteKey] = useState("");
+  const [deletingKey, setDeletingKey] = useState("");
+  const armDeleteTimerRef = useRef(null);
 
   const [fullLogOpen, setFullLogOpen] = useState(false);
   const [fullLogText, setFullLogText] = useState("");
@@ -554,8 +774,9 @@ export function TaskBoard({
           optionId: decision.optionId || "",
           allow: decision.allow,
           cancelled: Boolean(decision.cancelled),
+          ...(decision.answers ? { answers: decision.answers } : {}),
         });
-        pushToast?.(tCopy.permissionSentToast);
+        pushToast?.(task.pendingPermission?.kind === "question" ? tCopy.answerSentToast : tCopy.permissionSentToast);
         void fetchBoard({ silent: true });
         if (selectedTaskId === task.taskId) {
           void fetchDetail(task.taskId, { silent: true });
@@ -566,7 +787,54 @@ export function TaskBoard({
         setActionBusyTaskId("");
       }
     },
-    [api, fetchBoard, fetchDetail, pushToast, selectedTaskId, tCopy.permissionSentToast]
+    [api, fetchBoard, fetchDetail, pushToast, selectedTaskId, tCopy.permissionSentToast, tCopy.answerSentToast]
+  );
+
+  useEffect(
+    () => () => {
+      if (armDeleteTimerRef.current) clearTimeout(armDeleteTimerRef.current);
+    },
+    []
+  );
+
+  // Two-step delete: first click arms the button (auto-disarms after 4s), second click deletes.
+  const requestDelete = useCallback(
+    async (key, payload) => {
+      if (!api || deletingKey) return;
+      if (armedDeleteKey !== key) {
+        setArmedDeleteKey(key);
+        if (armDeleteTimerRef.current) clearTimeout(armDeleteTimerRef.current);
+        armDeleteTimerRef.current = setTimeout(() => setArmedDeleteKey(""), 4000);
+        return;
+      }
+      if (armDeleteTimerRef.current) clearTimeout(armDeleteTimerRef.current);
+      setArmedDeleteKey("");
+      setDeletingKey(key);
+      try {
+        const res = await api.invoke("deleteTasks", payload);
+        const deleted = Array.isArray(res?.deleted) ? res.deleted : [];
+        if (deleted.length > 0) {
+          pushToast?.((tCopy.deletedToast || "{n}").replace("{n}", String(deleted.length)));
+        } else if (Array.isArray(res?.skipped) && res.skipped.some((s) => s?.reason === "task_active")) {
+          pushToast?.(tCopy.deleteBlockedToast, true);
+        }
+        if (selectedTaskId && deleted.includes(selectedTaskId)) {
+          setSelectedTaskId("");
+          setDetail(null);
+        }
+        void fetchBoard({ silent: true });
+      } catch (err) {
+        pushToast?.(err?.message || String(err), true);
+      } finally {
+        setDeletingKey("");
+      }
+    },
+    [api, armedDeleteKey, deletingKey, fetchBoard, pushToast, selectedTaskId, tCopy.deletedToast, tCopy.deleteBlockedToast]
+  );
+
+  const handleDeleteTask = useCallback(
+    (task) => requestDelete(`task:${task.taskId}`, { taskIds: [task.taskId] }),
+    [requestDelete]
   );
 
   const handleCancelTask = async (taskId) => {
@@ -847,9 +1115,33 @@ export function TaskBoard({
                         {tCopy.columns[col.id]}
                       </span>
                     </div>
-                    <span className="rounded-[2px] border border-foreground/20 bg-background px-1.5 py-0.5 font-mono text-[13px] font-semibold text-foreground tabular-nums">
-                      {totalCount}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {(col.id === "completed" || col.id === "failed") && totalCount > 0 && !hasActiveFilters && (
+                        <button
+                          type="button"
+                          disabled={Boolean(deletingKey)}
+                          onClick={() => void requestDelete(`column:${col.id}`, { column: col.id })}
+                          title={tCopy.clearColumnBtn}
+                          className={`inline-flex h-6 items-center gap-1 rounded-[2px] border px-1.5 text-[13px] transition-colors disabled:opacity-50 ${
+                            armedDeleteKey === `column:${col.id}`
+                              ? "border-destructive/60 bg-destructive/10 text-destructive"
+                              : "border-transparent text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+                          }`}
+                        >
+                          {deletingKey === `column:${col.id}` ? (
+                            <Loader2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} animate-spin`} />
+                          ) : (
+                            <Trash2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+                          )}
+                          <span>
+                            {armedDeleteKey === `column:${col.id}` ? tCopy.clearColumnConfirmBtn : tCopy.clearColumnBtn}
+                          </span>
+                        </button>
+                      )}
+                      <span className="rounded-[2px] border border-foreground/20 bg-background px-1.5 py-0.5 font-mono text-[13px] font-semibold text-foreground tabular-nums">
+                        {totalCount}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Column cards */}
@@ -871,6 +1163,9 @@ export function TaskBoard({
                             engineNames={engineNames}
                             onSelect={setSelectedTaskId}
                             onPermission={handlePermission}
+                            onDelete={handleDeleteTask}
+                            deleteArmed={armedDeleteKey === `task:${task.taskId}`}
+                            deleting={deletingKey === `task:${task.taskId}`}
                           />
                         ))}
                         {hasMore && (col.id === "completed" || col.id === "failed") && (
@@ -1022,8 +1317,28 @@ export function TaskBoard({
                     </div>
                   )}
 
+                  {/* Agent question (ACP elicitation, e.g. Droid AskUser) */}
+                  {detail.status === "input_required" && detail.pendingPermission?.kind === "question" && (
+                    <QuestionForm
+                      key={detail.pendingPermission?.requestId || "question"}
+                      perm={detail.pendingPermission}
+                      busy={actionBusyTaskId === detail.taskId}
+                      tCopy={tCopy}
+                      pushToast={pushToast}
+                      onSubmit={(answers) =>
+                        handlePermission(detail, { answers, requestId: detail.pendingPermission?.requestId || "" })
+                      }
+                      onDecline={() =>
+                        handlePermission(detail, {
+                          optionId: "elicitation_decline",
+                          requestId: detail.pendingPermission?.requestId || "",
+                        })
+                      }
+                    />
+                  )}
+
                   {/* Pending Permission Box */}
-                  {detail.status === "input_required" && (
+                  {detail.status === "input_required" && detail.pendingPermission?.kind !== "question" && (
                     <div className="flex flex-col gap-2.5 rounded-[2px] border-2 border-amber-600/60 bg-amber-500/10 p-3.5 dark:border-amber-400/55">
                       <div className="flex items-center gap-2 text-[14px] font-semibold text-amber-800 dark:text-amber-300">
                         <ShieldAlert size={ICON_SIZE.md} strokeWidth={ICON_STROKE} className={ICON_CLS.md} />
@@ -1283,6 +1598,29 @@ export function TaskBoard({
                     <FileText size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
                     <span>{tCopy.drawer.fullLogBtn}</span>
                   </Button>
+                  {(detail.column === "completed" || detail.column === "failed" || detail.staleWarning === "process_exited") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className={`gap-1.5 text-[13px] ${
+                        armedDeleteKey === `task:${detail.taskId}`
+                          ? "border-destructive bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive"
+                          : "border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      }`}
+                      disabled={deletingKey === `task:${detail.taskId}`}
+                      onClick={() => void handleDeleteTask(detail)}
+                    >
+                      {deletingKey === `task:${detail.taskId}` ? (
+                        <Loader2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={`${ICON_CLS.xs} animate-spin`} />
+                      ) : (
+                        <Trash2 size={ICON_SIZE.xs} strokeWidth={ICON_STROKE} className={ICON_CLS.xs} />
+                      )}
+                      <span>
+                        {armedDeleteKey === `task:${detail.taskId}` ? tCopy.deleteConfirmBtn : tCopy.drawer.deleteTaskBtn}
+                      </span>
+                    </Button>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {remoteChatUrl && detail.sessionKey && (

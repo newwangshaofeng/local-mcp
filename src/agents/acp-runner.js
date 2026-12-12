@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -341,6 +342,187 @@ export function parsePermissionReplyMessage(message, options = []) {
   return { matched: false };
 }
 
+// ---------------------------------------------------------------------------
+// ACP `elicitation/create` (form mode): agent questions such as Droid AskUser.
+// They are surfaced as task-board input requests (kind "question") instead of
+// being auto-cancelled, which previously aborted the whole agent turn.
+// ---------------------------------------------------------------------------
+
+export const ELICITATION_DECLINE_OPTION = "elicitation_decline";
+const ELICITATION_MAX_QUESTIONS = 12;
+const ELICITATION_MAX_CHOICES = 24;
+
+function elicitationText(value, max = 2000) {
+  return sanitizeSensitiveText(String(value ?? "")).trim().slice(0, max);
+}
+
+function elicitationChoices(prop) {
+  if (!prop || typeof prop !== "object") return [];
+  if (Array.isArray(prop.enum)) {
+    const names = Array.isArray(prop.enumNames) ? prop.enumNames : [];
+    return prop.enum.map((value, i) => ({ value, label: String(names[i] ?? value) }));
+  }
+  const variants = Array.isArray(prop.oneOf) ? prop.oneOf : Array.isArray(prop.anyOf) ? prop.anyOf : null;
+  if (variants) {
+    return variants
+      .filter((v) => v && typeof v === "object" && v.const !== undefined)
+      .map((v) => ({ value: v.const, label: String(v.title ?? v.const) }));
+  }
+  if (prop.type === "array" && prop.items) return elicitationChoices(prop.items);
+  if (prop.type === "boolean") {
+    return [
+      { value: true, label: "Yes" },
+      { value: false, label: "No" },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Normalize an ACP `elicitation/create` form request into task-board questions + quick-reply options.
+ */
+export function buildElicitationRequest(params = {}) {
+  const schema = params?.requestedSchema && typeof params.requestedSchema === "object" ? params.requestedSchema : {};
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
+  const questions = Object.entries(props)
+    .slice(0, ELICITATION_MAX_QUESTIONS)
+    .map(([key, prop]) => {
+      const choices = elicitationChoices(prop)
+        .slice(0, ELICITATION_MAX_CHOICES)
+        .map((c) => ({ value: c.value, label: elicitationText(c.label, 300) || String(c.value) }));
+      const type =
+        prop?.type === "array"
+          ? "multi"
+          : prop?.type === "boolean"
+            ? "boolean"
+            : choices.length > 0
+              ? "choice"
+              : prop?.type === "number" || prop?.type === "integer"
+                ? "number"
+                : "text";
+      const label = elicitationText(prop?.title || prop?.description || key, 600) || key;
+      const description = prop?.title && prop?.description ? elicitationText(prop.description, 1200) : "";
+      return {
+        key: String(key),
+        label,
+        ...(description ? { description } : {}),
+        type,
+        choices,
+        required: required.has(String(key)),
+        ...(prop?.default !== undefined ? { default: prop.default } : {}),
+      };
+    });
+
+  const title = elicitationText(params?.message || "", 2000) || questions[0]?.label || "Agent question";
+  const options = [];
+  if (questions.length === 1 && questions[0].choices.length > 0) {
+    questions[0].choices.forEach((choice, i) => {
+      options.push({ optionId: `answer_${i}`, name: choice.label, kind: "allow_once" });
+    });
+  }
+  options.push({ optionId: ELICITATION_DECLINE_OPTION, name: "Decline", kind: "reject_once" });
+  return { title, questions, options };
+}
+
+function matchElicitationChoice(question, raw) {
+  if (raw === undefined || raw === null) return undefined;
+  for (const c of question.choices) {
+    if (c.value === raw) return c.value;
+  }
+  const text = String(raw).trim();
+  if (!text) return undefined;
+  const lower = text.toLowerCase();
+  for (const c of question.choices) {
+    if (String(c.value).toLowerCase() === lower || String(c.label).toLowerCase() === lower) return c.value;
+  }
+  if (/^\d+$/.test(text)) {
+    const idx = Number(text) - 1;
+    if (idx >= 0 && idx < question.choices.length) return question.choices[idx].value;
+  }
+  return text; // free-form "other" answer
+}
+
+function coerceElicitationAnswer(question, raw) {
+  if (raw === undefined || raw === null) return undefined;
+  if (question.type === "multi") {
+    const list = Array.isArray(raw) ? raw : String(raw).split(/[,，;；\n]+/);
+    const values = list.map((item) => matchElicitationChoice(question, item)).filter((v) => v !== undefined && v !== "");
+    return values.length > 0 ? values : undefined;
+  }
+  if (question.type === "choice") {
+    const v = matchElicitationChoice(question, raw);
+    return v === "" ? undefined : v;
+  }
+  if (question.type === "boolean") {
+    if (typeof raw === "boolean") return raw;
+    const s = String(raw).trim().toLowerCase();
+    if (/^(?:true|yes|y|1|是|对|同意|好)$/.test(s)) return true;
+    if (/^(?:false|no|n|0|否|不|不同意)$/.test(s)) return false;
+    return undefined;
+  }
+  if (question.type === "number") {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  const s = String(raw);
+  return s.trim() ? s : undefined;
+}
+
+/**
+ * Map a task-board / agent_notify decision onto an ACP elicitation result.
+ * Returns { result } on success or { error } when required answers are missing.
+ */
+export function resolveElicitationDecision(pending, decision = {}) {
+  const questions = Array.isArray(pending?.questions) ? pending.questions : [];
+  let optionId = String(decision?.optionId || "").trim();
+  const message = typeof decision?.message === "string" ? decision.message.trim() : "";
+  if (!optionId && message) {
+    // A reply that names one of the offered choices is always an answer, even if it reads like a keyword ("Stop").
+    const lowerMsg = message.toLowerCase();
+    const namesChoice = questions.some((q) =>
+      (q.choices || []).some((c) => String(c.value).toLowerCase() === lowerMsg || String(c.label).toLowerCase() === lowerMsg)
+    );
+    if (/^answer_\d+$/.test(message) || message === ELICITATION_DECLINE_OPTION) optionId = message;
+    else if (!namesChoice && /^(?:cancel|cancelled|abort|stop|取消)$/i.test(message)) return { result: { action: "cancel" } };
+    else if (!namesChoice && /^(?:decline|reject|deny|skip|拒绝|不回答|跳过)$/i.test(message)) optionId = ELICITATION_DECLINE_OPTION;
+  }
+  if (decision?.cancelled) return { result: { action: "cancel" } };
+  if (optionId === ELICITATION_DECLINE_OPTION) return { result: { action: "decline" } };
+  const hasAnswers = decision?.answers && typeof decision.answers === "object" && !Array.isArray(decision.answers);
+  if (decision?.allow === false && !optionId && !hasAnswers && !message) return { result: { action: "decline" } };
+
+  const content = {};
+  if (hasAnswers) {
+    for (const q of questions) {
+      if (!Object.hasOwn(decision.answers, q.key)) continue;
+      const v = coerceElicitationAnswer(q, decision.answers[q.key]);
+      if (v !== undefined) content[q.key] = v;
+    }
+  } else if (/^answer_\d+$/.test(optionId) && questions[0]) {
+    const choice = questions[0].choices[Number(optionId.slice("answer_".length))];
+    if (!choice) return { error: `Unknown answer option: ${optionId}` };
+    content[questions[0].key] = questions[0].type === "multi" ? [choice.value] : choice.value;
+  } else if (message && questions[0]) {
+    const v = coerceElicitationAnswer(questions[0], message);
+    if (v !== undefined) content[questions[0].key] = v;
+  } else {
+    // Plain "allow" without an explicit answer: use defaults / first choices.
+    for (const q of questions) {
+      if (q.default !== undefined) content[q.key] = q.default;
+      else if (q.choices.length > 0) content[q.key] = q.type === "multi" ? [q.choices[0].value] : q.choices[0].value;
+    }
+  }
+  for (const q of questions) {
+    if (content[q.key] === undefined && q.default !== undefined) content[q.key] = q.default;
+  }
+  const missing = questions.filter((q) => q.required && content[q.key] === undefined).map((q) => q.label || q.key);
+  if (missing.length > 0) {
+    return { error: `Missing answer for: ${missing.join(", ")}` };
+  }
+  return { result: { action: "accept", content } };
+}
+
 /**
  * Coordinates pooled standard ACP clients, task streaming timelines, permission pauses,
  * and cancellation across AgentHub and the Remote Cockpit UI.
@@ -537,6 +719,7 @@ export class AcpTaskManager {
       idleTimer: null,
       onUpdate: null,
       onPermissionRequest: null,
+      onElicitationRequest: null,
       onClose: null,
     };
 
@@ -545,6 +728,9 @@ export class AcpTaskManager {
       entry.onUpdate?.(event);
     };
     client.onPermissionRequest = async (req) => await entry.onPermissionRequest?.(req);
+    // Without an active task handler this returns undefined, so the client keeps its
+    // default `cancel` (e.g. unauthenticated URL elicitation during session/new).
+    client.onElicitationRequest = async (params) => await entry.onElicitationRequest?.(params);
     client.once("close", (info) => {
       this._clearIdleTimer(entry);
       if (entry.key && this.clients.get(entry.key) === entry) {
@@ -979,23 +1165,29 @@ export class AcpTaskManager {
       }
     };
 
-    entry.onPermissionRequest = async ({ requestId, sessionId: permSid, toolCall, options, reason, resolve }) => {
+    entry.onPermissionRequest = async ({ requestId, sessionId: permSid, toolCall, options, reason, resolve, extra = null }) => {
       if (permSid !== acpSessionId || run.cancelled) {
         return { cancelled: true };
       }
-      const pending = sanitizePermissionPayload({
-        requestId,
-        sessionId: effectiveTaskSessionId,
-        acpSessionId,
-        engine: spec.engine,
-        toolCall,
-        options,
-        reason,
-      });
+      const pending = {
+        ...sanitizePermissionPayload({
+          requestId,
+          sessionId: effectiveTaskSessionId,
+          acpSessionId,
+          engine: spec.engine,
+          toolCall,
+          options,
+          reason,
+        }),
+        ...(extra && typeof extra === "object" ? extra : {}),
+      };
+      const isQuestion = pending.kind === "question";
       run.pendingPermission = pending;
       run.status = "input_required";
 
-      const reqPromptText = `ACP permission requested: ${pending.title}${pending.locations.length ? ` (${pending.locations.join(", ")})` : ""}`;
+      const reqPromptText = isQuestion
+        ? `Agent question: ${pending.title}`
+        : `ACP permission requested: ${pending.title}${pending.locations.length ? ` (${pending.locations.join(", ")})` : ""}`;
       this.hub.store.updateTask(taskId, {
         status: "input_required",
         statusMessage: reqPromptText,
@@ -1026,7 +1218,13 @@ export class AcpTaskManager {
             toAgent: notifyTarget,
             fromAgent: currentTask.targetAgent || spec.engine,
             taskId,
-            message: `[LocalMCP][等待授权] 任务 ${taskId} (${spec.engine}) 请求授权：${pending.title}。可执行 options: ${pending.options.map((o) => o.optionId).join(", ")}。请调用 agent_notify(task_id="${taskId}", message="allow"|"deny"|"<optionId>") 回复。`,
+            message: isQuestion
+              ? `[LocalMCP][等待回答] 任务 ${taskId} (${spec.engine}) 提问：${pending.title}。${
+                  pending.options.length > 1
+                    ? `可选: ${pending.options.map((o) => `${o.optionId}=${o.name}`).join("; ")}。`
+                    : ""
+                }请调用 agent_notify(task_id="${taskId}", message="<答案文本或 optionId>"|"decline"|"cancel") 回复。`
+              : `[LocalMCP][等待授权] 任务 ${taskId} (${spec.engine}) 请求授权：${pending.title}。可执行 options: ${pending.options.map((o) => o.optionId).join(", ")}。请调用 agent_notify(task_id="${taskId}", message="allow"|"deny"|"<optionId>") 回复。`,
           });
         } catch {}
       }
@@ -1054,6 +1252,25 @@ export class AcpTaskManager {
           done(decision);
         };
       });
+    };
+
+    entry.onElicitationRequest = async (params = {}) => {
+      const mode = String(params?.mode || "form").trim().toLowerCase();
+      if (mode !== "form") return null; // URL/auth elicitations keep the default cancel
+      const elicSid = String(params?.sessionId || "").trim();
+      if ((elicSid && elicSid !== acpSessionId) || run.cancelled) return { action: "cancel" };
+      const { title, questions, options } = buildElicitationRequest(params);
+      const decision = await entry.onPermissionRequest({
+        requestId: `elicitation_${randomUUID()}`,
+        sessionId: acpSessionId,
+        toolCall: { title, kind: "question" },
+        options,
+        reason: "agent_question",
+        resolve: () => {},
+        extra: { questions, elicitation: true },
+      });
+      const resolved = resolveElicitationDecision({ questions }, decision || {});
+      return resolved.result || { action: "cancel" };
     };
 
     entry.onClose = (info) => {
@@ -1157,6 +1374,7 @@ export class AcpTaskManager {
         entry.activeTaskId = "";
         entry.onUpdate = null;
         entry.onPermissionRequest = null;
+        entry.onElicitationRequest = null;
         entry.onClose = null;
         this.taskRuns.delete(taskId);
         if (!entry.client.closed && !this.closing) {
@@ -1171,7 +1389,16 @@ export class AcpTaskManager {
   /**
    * Resolve a suspended ACP permission request for an active task/session.
    */
-  respondToPermission({ taskId = "", sessionId = "", requestId = "", optionId = "", allow, cancelled = false } = {}) {
+  respondToPermission({
+    taskId = "",
+    sessionId = "",
+    requestId = "",
+    optionId = "",
+    allow,
+    cancelled = false,
+    answers = null,
+    message = "",
+  } = {}) {
     let run = taskId ? this.taskRuns.get(String(taskId).trim()) : null;
     if (!run && sessionId) {
       const cleanSid = String(sessionId).trim();
@@ -1193,7 +1420,14 @@ export class AcpTaskManager {
       ...(cancelled ? { cancelled: true } : {}),
       ...(optionId ? { optionId: String(optionId) } : {}),
       ...(typeof allow === "boolean" ? { allow } : {}),
+      ...(answers && typeof answers === "object" && !Array.isArray(answers) ? { answers } : {}),
+      ...(typeof message === "string" && message.trim() ? { message: message.trim() } : {}),
     };
+
+    if (run.pendingPermission.kind === "question") {
+      const check = resolveElicitationDecision(run.pendingPermission, decision);
+      if (check.error) return { ok: false, error: check.error };
+    }
 
     if (run.pendingResolveFn) {
       run.pendingResolveFn(decision);

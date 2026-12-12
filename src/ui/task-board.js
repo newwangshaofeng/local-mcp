@@ -117,6 +117,7 @@ function normalizePermissionFromTask(task, livePerm = null) {
       reason: String(raw.reason || ""),
       locations: Array.isArray(raw.locations) ? raw.locations.map((l) => String(l)).slice(0, 6) : [],
       options,
+      ...(Array.isArray(raw.questions) ? { questions: raw.questions } : {}),
     };
   }
   if (task?.status === "input_required" && task?.inputRequests && typeof task.inputRequests === "object") {
@@ -847,7 +848,10 @@ export function createTaskBoardService({ agentHub, config } = {}) {
     return { ok: true, ...res };
   }
 
-  async function respondPermission(taskId, { requestId = "", optionId = "", allow, cancelled = false, message = "" } = {}) {
+  async function respondPermission(
+    taskId,
+    { requestId = "", optionId = "", allow, cancelled = false, message = "", answers = null } = {}
+  ) {
     if (config && !config.state?.allowAgents) {
       throw new Error("Agent dispatch is disabled in LocalMCP permissions.");
     }
@@ -864,6 +868,8 @@ export function createTaskBoardService({ agentHub, config } = {}) {
         optionId: String(optionId || ""),
         allow: typeof allow === "boolean" ? allow : undefined,
         cancelled: Boolean(cancelled),
+        ...(answers && typeof answers === "object" && !Array.isArray(answers) ? { answers } : {}),
+        ...(String(message || "").trim() ? { message: String(message) } : {}),
       });
       if (!res?.ok) {
         throw new Error(res?.error || "Failed to respond to permission request.");
@@ -898,12 +904,85 @@ export function createTaskBoardService({ agentHub, config } = {}) {
     return { ok: true, ...res };
   }
 
+  async function deleteTasks({ taskIds = [], column = "" } = {}) {
+    if (!agentHub?.store) throw new Error("Task store unavailable.");
+    const result = deleteTasksFromStore(agentHub.store, {
+      taskIds,
+      column,
+      isLive: (id) => Boolean(agentHub.acpManager?.hasTask?.(id)),
+    });
+    if (result.deleted.length > 0) {
+      agentHub.emitChange?.({ type: "task_deleted", taskIds: result.deleted });
+    }
+    return result;
+  }
+
   return {
     listTasks,
     getTaskDetail,
     cancelTask,
     respondPermission,
+    deleteTasks,
   };
+}
+
+const DELETABLE_COLUMNS = new Set(["completed", "failed"]);
+const MAX_DELETE_BATCH = 1000;
+
+/**
+ * A task may be deleted once it is terminal, or when it is a stale non-terminal record
+ * (no live ACP run and no live process). Running work must be stopped first.
+ */
+export function isTaskDeletable(task, { isLive = () => false } = {}) {
+  if (!task) return false;
+  if (TERMINAL_TASK_STATUSES.has(task.status)) return true;
+  if (isLive(task.taskId)) return false;
+  const hasPid = typeof task.pid === "number" && task.pid > 0;
+  return hasPid ? !isPidAlive(task.pid) : false;
+}
+
+export function deleteTasksFromStore(store, { taskIds = [], column = "", isLive = () => false } = {}) {
+  const ids = new Set();
+  for (const raw of Array.isArray(taskIds) ? taskIds : [taskIds]) {
+    const id = String(raw || "").trim();
+    if (id) ids.add(id);
+  }
+  const cleanColumn = String(column || "").trim();
+  if (cleanColumn) {
+    if (!DELETABLE_COLUMNS.has(cleanColumn)) throw new Error(`Column "${cleanColumn}" cannot be cleared.`);
+    for (const task of store.listTasks({ limit: MAX_DELETE_BATCH })) {
+      if (TERMINAL_TASK_STATUSES.has(task.status) && mapTaskToBoardColumn(task) === cleanColumn) ids.add(task.taskId);
+    }
+  }
+  if (ids.size === 0) throw new Error("No tasks to delete.");
+  if (ids.size > MAX_DELETE_BATCH) throw new Error(`Too many tasks in one request (max ${MAX_DELETE_BATCH}).`);
+
+  const deleted = [];
+  const skipped = [];
+  for (const id of ids) {
+    let task = null;
+    try {
+      task = store.getTask(id);
+    } catch {
+      skipped.push({ taskId: id, reason: "invalid_task_id" });
+      continue;
+    }
+    if (!task) {
+      skipped.push({ taskId: id, reason: "not_found" });
+      continue;
+    }
+    if (!isTaskDeletable(task, { isLive })) {
+      skipped.push({ taskId: id, reason: "task_active" });
+      continue;
+    }
+    if (store.deleteTask(id)) deleted.push(id);
+  }
+  return { ok: true, deleted, skipped };
+}
+
+export function deleteDiskBoardTasks({ baseDir, taskIds = [], column = "" } = {}) {
+  if (!baseDir) throw new Error("Task store unavailable.");
+  return deleteTasksFromStore(new AgentStore(baseDir), { taskIds, column });
 }
 
 export function listDiskBoardTasks({ baseDir, ...query } = {}) {
