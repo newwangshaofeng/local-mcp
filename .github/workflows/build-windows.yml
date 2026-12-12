@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CLOUDFLARED_VERSION: "2026.11.2"
@@ -91,3 +91,25 @@ jobs:
           path: release-out/*
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish package to Releases (rolling prerelease)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "windows-latest"
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $notes = "LocalMCP v$ver Windows 自动构建（MSI + 便携 ZIP，内含 LocalMCP.exe）。`n`n- 提交：$env:GITHUB_SHA`n- 构建运行：$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID`n- 本页面为滚动预发布，每次 push 到 main 自动更新为最新构建；正式版本见 v* 标签的 Release。"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --prerelease --title "Windows 最新自动构建" --notes $notes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          } else {
+            gh release edit $tag --title "Windows 最新自动构建" --notes $notes --prerelease
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+          }
+          $assets = Get-ChildItem "release-out/*" | ForEach-Object { $_.FullName }
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          gh release view $tag --json url,assets --jq '"release: \(.url)", (.assets[] | "  \(.name) \(.size/1048576*10|round/10) MB")'
