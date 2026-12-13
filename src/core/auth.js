@@ -228,7 +228,15 @@ export function createAuthService({ config }) {
     return getLoopbackHosts().includes(host);
   }
 
+  function isBrowserExtensionOrigin(req) {
+    const origin = String(req.headers.origin || "").trim().toLowerCase();
+    return /^(?:chrome-extension|moz-extension|extension):\/\/[a-z0-9._-]+$/i.test(origin);
+  }
+
   function hasCrossSiteWebOrigin(req) {
+    if (isBrowserExtensionOrigin(req)) {
+      return false;
+    }
     if (String(req.headers["sec-fetch-site"] || "").trim().toLowerCase() === "cross-site") {
       return true;
     }
@@ -738,6 +746,7 @@ export function createAuthService({ config }) {
   return {
     isDirectLoopback,
     isLoopbackHostHeader,
+    isBrowserExtensionOrigin,
     hasCrossSiteWebOrigin,
     isTrustedDirectLoopback,
     extractSecretKey,

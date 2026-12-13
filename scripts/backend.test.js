@@ -15142,5 +15142,152 @@ test("session controller persists custom session renames and restores original t
   assert.equal(afterClearJson["antigravity:demo-123"], undefined);
 });
 
+test("browser extension loopback origins pass Sec-Fetch-Site while cross-site web origins remain 403 and caller audits", async (t) => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "localmcp-ext-bridge-"));
+  t.after(async () => rm(tmpDir, { recursive: true, force: true }));
+
+  const rpcInit = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "localmcp-aistudio-bridge", version: "0.1.0" },
+    },
+  });
+  const rpcCall = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "computer_status", arguments: {} },
+  });
+
+  async function runServerCase(connectionMode) {
+    const secretKey = randomUUID();
+    const port = 36000 + Math.floor(Math.random() * 8000);
+    const workDir = path.join(tmpDir, connectionMode);
+    await mkdir(workDir, { recursive: true });
+    const childEnv = { ...process.env };
+    for (const key of [
+      "LOCALMCP_RUNTIME_DIR",
+      "DOTENV_CONFIG_PATH",
+      "PUBLIC_MCP_URL",
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+      "no_proxy",
+      "LOCAL_MCP_BUNDLED_APP_DIR",
+      "LOCAL_MCP_HOT_OVERRIDE_ACTIVE",
+    ]) {
+      delete childEnv[key];
+    }
+    const child = spawn(process.execPath, [path.resolve("src/server.js")], {
+      cwd: workDir,
+      env: {
+        ...childEnv,
+        PORT: String(port),
+        HOST: "127.0.0.1",
+        SECRET_KEY: secretKey,
+        CONNECTION_MODE: connectionMode,
+        LOCAL_CONTROL_ROOTS: workDir,
+        TUNNEL_MODE: connectionMode === "tunnel" ? "cloudflare_quick" : "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    t.after(() => {
+      try {
+        child.kill();
+      } catch {}
+    });
+
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`${baseUrl}/health`);
+        if (r.ok) {
+          ready = true;
+          break;
+        }
+      } catch {}
+      await delay(100);
+    }
+    assert.equal(ready, true, `${connectionMode} server did not become healthy`);
+
+    const extHeaders = {
+      origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+      "sec-fetch-site": "cross-site",
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "x-localmcp-caller": "aistudio-bridge",
+    };
+
+    // 1. Extension origin + Sec-Fetch-Site: cross-site succeeds on /health and /mcp
+    const extHealth = await fetch(`${baseUrl}/health`, {
+      headers: {
+        origin: extHeaders.origin,
+        "sec-fetch-site": "cross-site",
+      },
+    });
+    assert.equal(extHealth.status, 200);
+
+    const extInit = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: extHeaders,
+      body: rpcInit,
+    });
+    assert.equal(extInit.status, 200);
+
+    const extCall = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: extHeaders,
+      body: rpcCall,
+    });
+    assert.equal(extCall.status, 200);
+    const extCallJson = await extCall.json();
+    assert.equal(extCallJson.result?.structuredContent?.platform, process.platform);
+
+    // 2. Cross-site web Origin + Sec-Fetch-Site: cross-site remains 403
+    const evilWebRes = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        origin: "https://evil.example",
+        "sec-fetch-site": "cross-site",
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: rpcInit,
+    });
+    assert.equal(evilWebRes.status, 403);
+
+    // 3. Missing Origin + Sec-Fetch-Site: cross-site remains 403
+    const noOriginCrossSite = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "sec-fetch-site": "cross-site",
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: rpcInit,
+    });
+    assert.equal(noOriginCrossSite.status, 403);
+
+    // 4. Audit log records caller = aistudio-bridge
+    const auditFile = path.join(workDir, ".mcp-audit", "actions.jsonl");
+    const lines = (await readFile(auditFile, "utf8")).trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    const statusCall = lines.find((rec) => rec.tool === "computer_status" && rec.caller === "aistudio-bridge");
+    assert.ok(statusCall, `expected audit entry with caller='aistudio-bridge' in ${connectionMode} mode`);
+  }
+
+  await runServerCase("local");
+  await runServerCase("tunnel");
+});
+
+
 
 

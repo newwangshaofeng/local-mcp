@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LocalMCP AI Studio Bridge — Settings</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #151412;
+        --surface: #1f1d1a;
+        --border: rgba(223, 176, 83, 0.28);
+        --text: #f2efe9;
+        --muted: #b4ada1;
+        --gold: #dfb053;
+        --gold-fg: #16130d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      main { max-width: 760px; margin: 24px auto; padding: 0 16px; display: flex; flex-direction: column; gap: 16px; }
+      h1 { margin: 0; font-size: 20px; }
+      h2 { margin: 0 0 8px; font-size: 14px; color: var(--gold); letter-spacing: 0.04em; text-transform: uppercase; }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+      label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+      input[type="url"], input[type="password"], input[type="number"], select, textarea {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: #141311;
+        color: var(--text);
+        font-size: 13px;
+      }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+      .tools-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 8px;
+        max-height: 300px;
+        overflow: auto;
+        padding: 4px 0;
+      }
+      .tool-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: #141311;
+      }
+      .tool-tag { color: var(--gold); font-size: 13px; margin-left: auto; }
+      .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      button {
+        padding: 8px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text);
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary { background: var(--gold); color: var(--gold-fg); border-color: var(--gold); }
+      .status { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>LocalMCP AI Studio Bridge</h1>
+
+      <section class="panel">
+        <h2>01 // Connection</h2>
+        <div class="grid">
+          <label class="field">
+            MCP Endpoint (supports ?secret-key=...)
+            <input id="endpoint" type="url" placeholder="https://your-host/mcp?secret-key=... or http://127.0.0.1:8787/mcp" />
+          </label>
+          <label class="field">
+            Secret Key
+            <input id="secret-key" type="password" placeholder="Auto-filled from URL or optional locally" />
+          </label>
+        </div>
+        <label class="field">
+          Connection URL / Pairing JSON Import
+          <textarea id="pairing-json" rows="2" placeholder='https://your-host/mcp?secret-key=... or {"endpoint":"https://...","secretKey":"..."}'></textarea>
+        </label>
+        <div class="actions">
+          <button id="btn-apply-pair" type="button">Apply URL / JSON</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>02 // Automation &amp; Prompt</h2>
+        <div class="grid">
+          <label class="field">
+            Auto-Execute Policy
+            <select id="auto-policy">
+              <option value="readonly">Read-only tools (Recommended)</option>
+              <option value="off">Off (Manual confirmation)</option>
+              <option value="all">All enabled tools</option>
+            </select>
+          </label>
+          <label class="field">
+            Prompt Mode
+            <select id="prompt-mode">
+              <option value="compact">Compact index + get_tool_schema</option>
+              <option value="full">Full JSON Schema inline</option>
+            </select>
+          </label>
+          <label class="field">
+            Tool Timeout (ms)
+            <input id="tool-timeout" type="number" min="5000" max="600000" step="5000" />
+          </label>
+        </div>
+        <label class="check">
+          <input id="auto-submit" type="checkbox" />
+          <span>Auto-submit tool results when auto-execution finishes in the same session</span>
+        </label>
+      </section>
+
+      <section class="panel">
+        <h2>03 // Enabled Tools</h2>
+        <div id="tools-container" class="tools-list"></div>
+      </section>
+
+      <div class="actions">
+        <button id="btn-save" class="primary" type="button">Save Settings</button>
+        <button id="btn-reconnect" type="button">Test &amp; Reconnect</button>
+        <span id="status" class="status"></span>
+      </div>
+    </main>
+    <script type="module" src="./options.ts"></script>
+  </body>
+</html>

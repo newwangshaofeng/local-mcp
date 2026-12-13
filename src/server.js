@@ -292,24 +292,31 @@ async function route(req, res) {
       return sendNotFoundJson(res);
     }
   } else {
-    if (auth.isDirectLoopback(req) && String(req.headers["sec-fetch-site"] || "").trim().toLowerCase() === "cross-site") {
+    const isUiRoute =
+      url.pathname === "/" ||
+      FAVICON_ROUTE_PATHS.has(url.pathname) ||
+      url.pathname === "/remote/chat" ||
+      url.pathname.startsWith("/remote/chat/") ||
+      url.pathname === "/assets" ||
+      url.pathname.startsWith("/assets/") ||
+      url.pathname.startsWith("/api/ui/");
+    const isPreviewRoute = url.pathname.startsWith("/p/") || url.pathname.startsWith("/r/");
+    const originVal = String(req.headers.origin || "").trim().toLowerCase();
+    const allowedPublicOrigin = config.state.publicMcpUrl
+      ? new URL(config.state.publicMcpUrl).origin.toLowerCase()
+      : "";
+    if (
+      auth.isDirectLoopback(req) &&
+      !auth.isBrowserExtensionOrigin(req) &&
+      String(req.headers["sec-fetch-site"] || "").trim().toLowerCase() === "cross-site"
+    ) {
       return sendJson(res, 403, { error: "Invalid origin" });
     }
     if (req.headers.origin !== undefined) {
-      const isUiRoute =
-        url.pathname === "/" ||
-        FAVICON_ROUTE_PATHS.has(url.pathname) ||
-        url.pathname === "/remote/chat" ||
-        url.pathname.startsWith("/remote/chat/") ||
-        url.pathname === "/assets" ||
-        url.pathname.startsWith("/assets/") ||
-        url.pathname.startsWith("/api/ui/");
-      const isPreviewRoute = url.pathname.startsWith("/p/") || url.pathname.startsWith("/r/");
-      const originVal = String(req.headers.origin).trim().toLowerCase();
       const allowed = ["127.0.0.1", "localhost", "[::1]"].map(
         (h) => `http://${port === 80 ? h : `${h}:${port}`}`
       );
-      if (config.state.publicMcpUrl) allowed.push(new URL(config.state.publicMcpUrl).origin.toLowerCase());
+      if (allowedPublicOrigin) allowed.push(allowedPublicOrigin);
       if (!isUiRoute && !isPreviewRoute && /^https?:\/\//i.test(originVal) && !allowed.includes(originVal)) {
         return sendJson(res, 403, { error: "Invalid origin" });
       }
@@ -348,7 +355,10 @@ async function route(req, res) {
 
   if (
     req.method === "OPTIONS" &&
-    (url.pathname.startsWith(mcpPath) || url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/"))
+    (url.pathname === "/health" ||
+      url.pathname.startsWith(mcpPath) ||
+      url.pathname.startsWith("/oauth/") ||
+      url.pathname.startsWith("/.well-known/"))
   ) {
     res.writeHead(204, corsHeaders()).end();
     return;

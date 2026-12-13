@@ -1,0 +1,25 @@
+{
+  "name": "localmcp-aistudio-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome MV3 browser extension connecting Google AI Studio (Build & Playground) directly to LocalMCP.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run tests/storage.test.ts tests/protocol-jsonl.test.ts tests/instructions.test.ts tests/turn-gate.test.ts",
+    "test:dom": "node scripts/run-dom-tests.mjs",
+    "test": "npm run typecheck && npm run test:unit && npm run test:dom"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.11",
+    "@types/node": "^22.15.0",
+    "playwright-core": "^1.52.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}

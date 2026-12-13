@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LocalMCP AI Studio Bridge</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #151412;
+        --surface: #1f1d1a;
+        --border: rgba(223, 176, 83, 0.28);
+        --text: #f2efe9;
+        --muted: #b4ada1;
+        --gold: #dfb053;
+        --gold-fg: #16130d;
+        --ok: #3fb950;
+        --err: #f85149;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        width: 360px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .wrap { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+      .header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--err); }
+      .dot.ok { background: var(--ok); }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13px; }
+      input, select {
+        width: 100%;
+        padding: 7px 9px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: #141311;
+        color: var(--text);
+        font-size: 13px;
+      }
+      .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      button {
+        padding: 7px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text);
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--gold);
+        color: var(--gold-fg);
+        border-color: var(--gold);
+      }
+      .meta { color: var(--muted); font-size: 13px; }
+      .error {
+        padding: 8px;
+        border-radius: 6px;
+        background: rgba(248, 81, 73, 0.14);
+        border: 1px solid rgba(248, 81, 73, 0.4);
+        color: #ffb4ae;
+        font-size: 13px;
+      }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="header">
+        <div class="brand">
+          <span id="status-dot" class="dot"></span>
+          <span>LocalMCP Bridge</span>
+        </div>
+        <button id="open-options" type="button">Settings</button>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <strong id="server-name">Connecting...</strong>
+          <span id="tool-count" class="meta">0 tools</span>
+        </div>
+        <div id="error-box" class="error hidden"></div>
+        <div class="actions">
+          <button id="btn-reconnect" class="primary" type="button">Reconnect</button>
+          <button id="btn-refresh" type="button">Refresh Tools</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <label>
+          MCP Endpoint (supports ?secret-key=...)
+          <input id="endpoint" type="url" placeholder="http://127.0.0.1:8787/mcp or https://.../mcp?secret-key=..." />
+        </label>
+        <label>
+          Secret Key
+          <input id="secret-key" type="password" placeholder="Auto-filled from URL or optional locally" />
+        </label>
+        <label>
+          Auto-Execute Policy
+          <select id="auto-policy">
+            <option value="readonly">Read-only tools (Recommended)</option>
+            <option value="off">Off (Manual approval)</option>
+            <option value="all">All enabled tools</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button id="btn-save" class="primary" type="button">Save &amp; Connect</button>
+          <button id="btn-paste-pair" type="button">Paste URL / JSON</button>
+        </div>
+        <div id="save-status" class="meta"></div>
+      </div>
+    </div>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>
