@@ -109,15 +109,24 @@ Read https://raw.githubusercontent.com/newwangshaofeng/local-mcp/main/docs/AGENT
 ## Core Capabilities
 
 ### Multi-Engine Cross-Session Orchestration
-Unifies discovery, scheduling, and collaboration across local AI coding sessions—including **Antigravity**, **Codex**, **Claude Code**, **ZCode**, **OpenCode**, **DSH**, and **WorkBuddy**—in a single control plane.
+Unifies discovery, scheduling, and collaboration across local AI coding sessions—covering **Antigravity**, **Gemini CLI**, **Cursor**, **Codex**, **Claude Code**, **OpenCode**, **Kimi**, **Qwen Code**, **Droid**, and **WorkBuddy**—in a single control plane. The built-in ACP catalog also detects **Auggie**, **Cline**, **GitHub Copilot CLI**, **Qoder**, **Kiro**, and **Goose** on demand, while desktop adapters pick up **DSH**, **ZCode**, and **Windsurf** when installed.
 - **Cross-Session Dispatch & Receipts**: Delegate tasks across engines and workspaces (`agent_dispatch`), track progress, and collect structured results (`agent_result` / `agent_notify`) without switching windows.
-- **Global Quota & Readiness**: Observe engine availability, auth status, and live quota usage across connected engines at a glance.
+- **Project Registry**: List, create, and register shared projects across engines with `agent_project`, so every engine opens the same working directory.
+- **Layered Quota Rings & Readiness**: Observe engine availability, auth status, and per-minute layered quota rings across connected engines through the shared ACP Client adapter.
+
+### Task Board
+A five-column board under `04 Agents` that follows every cross-engine task from dispatch to result.
+- **Five Status Columns**: Queued, Working, Waiting for Approval, Completed, and Failed / Cancelled stay side by side with status dots and live counts.
+- **Execution Timeline**: Opening a card shows the step-by-step timeline—dispatch, file reads and edits, shell commands, permission waits, and the final summary.
+- **Approve or Reject Inline**: A task requesting permission moves to Waiting for Approval, where you allow or deny it on the card so the engine keeps running.
+- **Dispatch from the Board**: Search, filter by engine, status, or project, auto-refresh, and start a new task without leaving the board; active counts also appear on the nav rail.
 
 ### Remote Workbench (`/ui`)
 A five-breakpoint adaptive web cockpit built for phone, tablet, and desktop browsers—accessible locally or over your encrypted tunnel.
+- **Device Portal & Multi-Device Entry**: The root URL opens a service index page, and each machine is addressable at `/remote/chat/<deviceId>`, so one tunnel serves several hosts.
 - **Millisecond Session Search & Workspace**: Filter cross-engine sessions in milliseconds, browse project trees, and preview or edit files directly in the browser.
 - **Media Streaming & Online Terminal**: Adaptive WebP image preview, HTTP `206` range streaming for audio and video, and an interactive web terminal.
-- **One-Tap Mobile Access**: Scan the desktop QR code in `Mobile Remote` to jump straight into `/ui` with session authentication ready.
+- **One-Tap Mobile Access**: Scan the desktop QR code in `Mobile Remote` to jump straight into `/ui` on the right device with session authentication ready.
 
 <br>
 
@@ -151,6 +160,7 @@ Auto-pruned per OS on connect, with `GUIDE.md` rules and localized local skills 
 | Desktop Control | `open_target` | Open local files, apps, or URLs |
 | Desktop Control | `run_applescript` | Native macOS AppleScript automation |
 | Multi-Agent | `agent_list` / `agent_register` | Discover and register local agent sessions |
+| Multi-Agent | `agent_project` | List, create, and register projects across engines |
 | Multi-Agent | `agent_dispatch` / `agent_result` / `agent_notify` | Cross-session task dispatch, results, and notifications |
 | Skill Packs | `localmcp-mesh` | Multi-agent collaboration skill pack |
 | Skill Packs | `localmcp-calendar` | Local calendar & reminders skill pack (Windows + macOS) |
