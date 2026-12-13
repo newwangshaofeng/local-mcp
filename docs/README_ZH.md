@@ -11,6 +11,7 @@
   <img src="badges/platform.svg" alt="platform" />
   <a href="https://www.npmjs.com/package/localmcp-cli"><img src="https://img.shields.io/npm/v/localmcp-cli?label=npx%20localmcp-cli" alt="npx localmcp-cli" /></a>
   <a href="https://skillhub.cn/skills/localmcp"><img src="https://img.shields.io/badge/SkillHub.cn-localmcp-151412?labelColor=dfb053" alt="SkillHub.cn" /></a>
+  <a href="https://clawhub.ai/skills/localmcp"><img src="https://img.shields.io/badge/ClawHub-localmcp-151412" alt="ClawHub" /></a>
   <a href="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml"><img src="https://github.com/newwangshaofeng/local-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="../LICENSE"><img src="badges/license.svg" alt="Apache-2.0 License" /></a>
   <a href="https://github.com/newwangshaofeng/local-mcp/stargazers"><img src="https://img.shields.io/github/stars/newwangshaofeng/local-mcp?style=flat&color=dfb053" alt="GitHub Stars" /></a>
@@ -108,15 +109,24 @@
 ## 核心能力
 
 ### 多引擎跨会话编排
-统一纳管本机 **Antigravity**、**Codex**、**Claude Code**、**ZCode**、**OpenCode**、**DSH**、**WorkBuddy** 等多引擎会话，在同一控制面完成发现、调度与协作。
+统一纳管本机 **Antigravity**、**Gemini CLI**、**Cursor**、**Codex**、**Claude Code**、**OpenCode**、**Kimi**、**Qwen Code**、**Droid**、**WorkBuddy** 十大核心引擎会话，在同一控制面完成发现、调度与协作；内置 ACP 目录另可按需探测 **Auggie**、**Cline**、**GitHub Copilot CLI**、**Qoder**、**Kiro**、**Goose**，桌面端适配器还会自动发现已安装的 **DSH**、**ZCode** 与 **Windsurf**。
 - **跨会话派活与结果回执**：通过 `agent_dispatch` 向不同引擎或工作区指派任务，并由 `agent_result` / `agent_notify` 回收结构化结果与状态通知。
-- **全局额度与可用性观测**：集中呈现各引擎的就绪状态、鉴权健康度与实时配额消耗，跨工具协同更从容。
+- **共享项目登记**：用 `agent_project` 跨引擎列举、创建与登记同一工程目录，让各引擎始终打开同一个工作区。
+- **分钟级额度圆环与可用性观测**：集中呈现各引擎的就绪状态、鉴权健康度与分钟级分层额度圆环，经共享 ACP Client 适配层统一采集。
+
+### 任务看板
+位于桌面端「04 智能体」下的五列看板，把跨引擎任务从派发到结果全程摊开在一屏。
+- **五列状态**：排队中、执行中、等待授权、已完成、失败 / 已取消并排展示，列头带状态圆点与实时数量。
+- **执行时间线**：打开卡片即可查看逐条时间线——派发、读取与编辑文件、运行命令、等待授权直至最终摘要。
+- **卡片内允许 / 拒绝**：任务请求权限时自动移入「等待授权」，在卡片上直接允许或拒绝，引擎随即继续执行。
+- **看板内派发与筛选**：可按标题检索、按引擎 / 状态 / 项目筛选、自动刷新，并直接派发新任务；活跃任务数同步显示在左侧导航。
 
 ### 远程工作台（`/ui`）
 针对手机、平板与桌面端五档断点自适应设计的网页控制台，本机直连或经加密隧道均可随时接管。
+- **设备门户与多设备入口**：访问根路径即打开服务索引页，每台机器以 `/remote/chat/<设备 ID>` 独立寻址，一条隧道即可服务多台主机。
 - **毫秒级会话检索与文件协作**：跨引擎会话毫秒过滤，支持工程目录浏览、在线文件预览与轻量编辑。
 - **多媒体流式预览与在线终端**：内置 WebP 图像自适应转码、音视频 HTTP `206` 分片流式播放，以及可交互在线终端。
-- **移动端一键接入**：在桌面端「手机遥控」扫码即可携带鉴权直达 `/ui`，随时随地查看进度或下发指令。
+- **移动端一键接入**：在桌面端「手机遥控」扫码即可携带鉴权直达目标设备的 `/ui`，随时随地查看进度或下发指令。
 
 <br>
 
@@ -150,6 +160,7 @@
 | 无焦点操控 | `open_target` | 打开本地文件、应用或 URL |
 | 无焦点操控 | `run_applescript` | macOS 原生 AppleScript 控制 |
 | 多智能体 | `agent_list` / `agent_register` | 发现与注册本机智能体会话 |
+| 多智能体 | `agent_project` | 跨引擎列举、创建与注册工程目录 |
 | 多智能体 | `agent_dispatch` / `agent_result` / `agent_notify` | 跨会话派发任务、取回执与通知 |
 | 内置技能包 | `localmcp-mesh` | 多智能体协同技能包 |
 | 内置技能包 | `localmcp-calendar` | Windows / macOS 本地日程提醒技能包 |
