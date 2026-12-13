@@ -1315,7 +1315,14 @@ const MANAGED_FILENAMES = [
 const MANAGED_SUBDIRS = new Map([["agents", new Set(["openai.yaml"])]]);
 const LEGACY_EN_HEADER = "description: Discover local agents, dispatch a requested task and read its receipt through LocalMCP.";
 
-const stat = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+const stat = (file) => {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false });
+  } catch {
+    // EPERM/EACCES on a managed skill dir (broken ACL) must not break listing.
+    return undefined;
+  }
+};
 const primary = (dir, home) => path.resolve(dir || path.join(home, ".agents", "skills"), name);
 
 function writeManagedMeshFiles(targetDir, renderedFiles, trackCreated = null, overwrite = true) {

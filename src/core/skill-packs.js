@@ -560,7 +560,14 @@ ${CALENDAR_MARKER}
   },
 ];
 
-const stat = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+const stat = (file) => {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false });
+  } catch {
+    // EPERM/EACCES on a managed skill dir (broken ACL) must not break listing.
+    return undefined;
+  }
+};
 
 function same(a, b) {
   try {

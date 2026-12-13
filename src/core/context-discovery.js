@@ -336,7 +336,14 @@ export function discoverLocalSkills({
       id: item.id,
       label: item.label,
       path: item.dir,
-      linked: lstatSync(item.dir).isSymbolicLink() || meshPointsToPrimary(item.dir, primaryPath),
+      linked:
+        (() => {
+          try {
+            return lstatSync(item.dir).isSymbolicLink();
+          } catch {
+            return false;
+          }
+        })() || meshPointsToPrimary(item.dir, primaryPath),
       hasMesh: skills.some((s) => s.name === "localmcp-mesh"),
       skillCount: visibleSkills.length,
       latestUpdatedAtMs,
