@@ -2609,6 +2609,7 @@ class RuntimeManager extends EventEmitter {
       trayLightweightNotified: false,
       windowMaximized: false,
       windowBounds: null,
+      auditCallSummaries: true,
       permissions: {
         ALLOW_WRITES: seed.ALLOW_WRITES !== undefined ? seed.ALLOW_WRITES === "1" : true,
         ALLOW_SHELL: seed.ALLOW_SHELL !== undefined ? seed.ALLOW_SHELL === "1" : true,
@@ -2865,6 +2866,7 @@ class RuntimeManager extends EventEmitter {
       "copySecurityAcked",
       "trayLightweightNotified",
       "windowMaximized",
+      "auditCallSummaries",
     ]) {
       if (has(boolKey)) {
         next[boolKey] = Boolean(diskObj[boolKey]);
@@ -3027,6 +3029,9 @@ class RuntimeManager extends EventEmitter {
     if (rest.windowMaximized !== undefined) {
       rest.windowMaximized = Boolean(rest.windowMaximized);
     }
+    if (rest.auditCallSummaries !== undefined) {
+      rest.auditCallSummaries = Boolean(rest.auditCallSummaries);
+    }
     if (rest.windowBounds !== undefined) {
       rest.windowBounds = normalizeWindowBounds(rest.windowBounds);
     }
@@ -3123,6 +3128,7 @@ class RuntimeManager extends EventEmitter {
         partial.language !== undefined ||
         partial.defaultShell !== undefined ||
         partial.disabledSessionEngines !== undefined ||
+        partial.auditCallSummaries !== undefined ||
         partial.guideSourceMode !== undefined ||
         partial.guideSourceFile !== undefined) &&
       this.phase === "connected" &&
@@ -3710,6 +3716,7 @@ class RuntimeManager extends EventEmitter {
       `ALLOW_GUI=${p.ALLOW_GUI ? "1" : "0"}`,
       `ALLOW_APPLESCRIPT=${p.ALLOW_APPLESCRIPT ? "1" : "0"}`,
       `ALLOW_AGENTS=${p.ALLOW_AGENTS !== false ? "1" : "0"}`,
+      `AUDIT_CALL_SUMMARIES=${this.settings.auditCallSummaries !== false ? "1" : "0"}`,
       ...(this.binDir ? [`LOCAL_MCP_BIN_DIR=${this.binDir}`] : []),
       "",
     ];
@@ -4054,6 +4061,7 @@ class RuntimeManager extends EventEmitter {
       ALLOW_GUI: this.settings.permissions.ALLOW_GUI ? "1" : "0",
       ALLOW_APPLESCRIPT: this.settings.permissions.ALLOW_APPLESCRIPT ? "1" : "0",
       ALLOW_AGENTS: this.settings.permissions.ALLOW_AGENTS !== false ? "1" : "0",
+      AUDIT_CALL_SUMMARIES: this.settings.auditCallSummaries !== false ? "1" : "0",
       FORCE_COLOR: "0",
     };
     if (useElectronAsNode) {
@@ -6694,6 +6702,9 @@ class RuntimeManager extends EventEmitter {
             const event = JSON.parse(raw);
             if (event.type === "task_event") {
               this.emit("task-event", event.event || event);
+            } else if (event.tool && event.phase === "start") {
+              // Call-board start events are live-only: not a finished call, not counted, not a log row.
+              this.emit("call-event", event);
             } else if (event.tool) {
               const nextCalls = (Number(this.settings.totalToolCalls) || 0) + 1;
               this.settings.totalToolCalls = nextCalls;
@@ -6706,6 +6717,7 @@ class RuntimeManager extends EventEmitter {
                 } catch {}
               }
               this.emit("audit-event", event);
+              if (event.id) this.emit("call-event", event);
             }
           } catch {}
         });
@@ -7328,6 +7340,53 @@ class RuntimeManager extends EventEmitter {
       throw new Error(data?.error || `HTTP ${res.status}`);
     }
     return data;
+  }
+
+  async listCalls(query = {}) {
+    const qs = new URLSearchParams();
+    for (const key of ["client", "tool", "status", "cwd"]) {
+      if (query[key] && query[key] !== "all") qs.set(key, String(query[key]));
+    }
+    if (query.q) qs.set("q", String(query.q));
+    if (query.since) qs.set("since", String(query.since));
+    if (query.gapMs) qs.set("gapMs", String(query.gapMs));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    if (this._canReachBackendUi()) {
+      try {
+        const data = await this._fetchBackendUiJson(`/api/ui/calls${suffix}`, { timeoutMs: 5000 });
+        return { ...data, liveConnected: true };
+      } catch {
+        // Backend reloading or older runtime without /api/ui/calls: fall back to the audit log on disk.
+      }
+    }
+    const { listDiskCalls } = await this.importAppModule("src", "ui", "call-board.js");
+    return listDiskCalls({
+      auditDir: this.auditDir,
+      client: query.client || "",
+      tool: query.tool || "",
+      status: query.status || "",
+      cwd: query.cwd || "",
+      q: query.q || "",
+      since: query.since || "",
+      summariesEnabled: this.settings?.auditCallSummaries !== false,
+    });
+  }
+
+  async getCallDetail(callId) {
+    const cleanId = String(callId || "").trim();
+    if (!cleanId) throw new Error("Missing callId");
+    if (this._canReachBackendUi()) {
+      try {
+        const data = await this._fetchBackendUiJson(`/api/ui/calls/${encodeURIComponent(cleanId)}`, { timeoutMs: 5000 });
+        return { ...data, liveConnected: true };
+      } catch (err) {
+        if (/not found/i.test(String(err?.message || ""))) throw err;
+      }
+    }
+    const { readDiskCallDetail } = await this.importAppModule("src", "ui", "call-board.js");
+    const disk = readDiskCallDetail({ auditDir: this.auditDir, id: cleanId });
+    if (!disk) throw new Error("Call not found");
+    return { ...disk, liveConnected: false };
   }
 
   async listTasks(query = {}) {

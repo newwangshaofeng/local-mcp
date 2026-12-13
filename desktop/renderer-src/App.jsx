@@ -15,6 +15,7 @@ import {
   Folder,
   FolderOpen,
   Kanban,
+  Activity,
   Radar,
   Layers,
   Minus,
@@ -45,6 +46,7 @@ import { CopySecurityModal, QuickGuideModal } from "./QuickGuideModal.jsx";
 import { DeviceIconPicker } from "./components/DeviceIconPicker.jsx";
 import { QuotaRing } from "./components/QuotaRing.jsx";
 import { TaskBoard } from "./components/TaskBoard.jsx";
+import { CallBoard } from "./components/CallBoard.jsx";
 import { formatResetCompact, formatTokensCompact, mapEngineQuotaToRingModel } from "./lib/quota-rings.js";
 import {
   ICON_CLS,
@@ -1776,6 +1778,7 @@ export default function App() {
   const [remoteQrOpen, setRemoteQrOpen] = useState(false);
   const [agentsOnly, setAgentsOnly] = useState(false);
   const [activeBoardTaskCount, setActiveBoardTaskCount] = useState(null);
+  const [activeCallCount, setActiveCallCount] = useState(0);
 
   const [restartingApp, setRestartingApp] = useState(false);
   const [cancellingDownload, setCancellingDownload] = useState(false);
@@ -2952,6 +2955,50 @@ export default function App() {
                       )}
                     </button>
                   )}
+                  {item.id === "agents" && (
+                    <button
+                      type="button"
+                      className={`relative flex h-9 w-full cursor-pointer items-center gap-2 pl-8 pr-3 text-[13.5px] transition-colors duration-120 ${
+                        view === "calls"
+                          ? "font-semibold text-background dark:text-foreground"
+                          : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                      }`}
+                      aria-current={view === "calls" ? "page" : undefined}
+                      onClick={() => setView("calls")}
+                    >
+                      {view === "calls" && (
+                        <span
+                          className="absolute inset-y-0.5 inset-x-1.5 rounded-[2px] bg-foreground dark:bg-[#dfb053]/14"
+                          aria-hidden="true"
+                        >
+                          <span className="absolute inset-y-0 left-0 w-[3px] bg-[#e0ac42] dark:bg-[#dfb053]" />
+                        </span>
+                      )}
+                      <span
+                        className={`relative z-10 h-3.5 w-[2px] shrink-0 rounded-full ${
+                          view === "calls" ? "bg-[#e0ac42] dark:bg-[#dfb053]" : "bg-border"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <Activity
+                        size={ICON_SIZE.sm}
+                        strokeWidth={ICON_STROKE}
+                        className={`relative z-10 ${ICON_CLS.sm}`}
+                      />
+                      <span className="relative z-10 truncate">{dCopy.nav.calls}</span>
+                      {activeCallCount > 0 && (
+                        <span
+                          className={`relative z-10 ml-auto rounded-[2px] px-1.5 py-0 font-mono text-[13px] font-semibold tabular-nums ${
+                            view === "calls"
+                              ? "bg-[#e0ac42] text-[#16130d] dark:bg-[#dfb053]"
+                              : "bg-[#e0ac42]/20 text-[#9a6b12] dark:bg-[#dfb053]/20 dark:text-[#dfb053]"
+                          }`}
+                        >
+                          {activeCallCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </React.Fragment>
               );
             })}
@@ -3877,6 +3924,23 @@ export default function App() {
                   remoteChatUrl={remoteChatUrl}
                   pushToast={pushToast}
                   onActiveCountChange={setActiveBoardTaskCount}
+                />
+              )}
+
+              {view === "calls" && (
+                <CallBoard
+                  key="call-board"
+                  api={api}
+                  cCopy={dCopy.calls}
+                  state={state}
+                  pushToast={pushToast}
+                  onActiveCountChange={setActiveCallCount}
+                  onOpenLogs={() => {
+                    setLogSource("audit");
+                    setView("logs");
+                  }}
+                  onOpenTasks={() => setView("tasks")}
+                  onToggleSummaries={(enabled) => updateSetting({ auditCallSummaries: enabled })}
                 />
               )}
 

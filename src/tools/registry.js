@@ -1,9 +1,10 @@
 import Ajv from "ajv";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { errorResult } from "../core/protocol.js";
+import { summarizeCallArgs, summarizeCallResult } from "../core/call-summary.js";
 import { buildServerInstructions } from "../core/context-discovery.js";
 import { attachUpdateNoticeToToolResult, consumeAgentUpdateNoticeForMcp } from "../core/updater-client.js";
 import { createAgentTools } from "./agents.js";
@@ -40,6 +41,31 @@ function auditExtra(tool, args, result) {
   try {
     const extra = tool.auditSummary(args, result);
     return extra && typeof extra === "object" ? extra : {};
+  } catch {
+    return {};
+  }
+}
+
+function newCallId() {
+  return `call_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+}
+
+// Call-board summaries (args at start, result at end); never allowed to break the call.
+function callStartSummary(enabled, toolName, args) {
+  if (!enabled) return {};
+  try {
+    return summarizeCallArgs(toolName, args);
+  } catch {
+    return {};
+  }
+}
+
+function callEndSummary(enabled, toolName, args, result, error) {
+  try {
+    const summary = summarizeCallResult(toolName, args, result, { error });
+    if (enabled) return summary;
+    // Summaries disabled: keep only the non-content exit code so status stays accurate.
+    return Number.isInteger(summary.exitCode) ? { exitCode: summary.exitCode } : {};
   } catch {
     return {};
   }
@@ -216,6 +242,26 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
     if (!validate(args)) return errorResult(new Error("Invalid tool arguments."));
     const started = Date.now();
     const callerId = authContext?.caller?.id ? String(authContext.caller.id) : undefined;
+    const callId = newCallId();
+    const startedAt = new Date(started).toISOString();
+    const summariesEnabled = config.state.auditCallSummaries !== false;
+    const startSummary = callStartSummary(summariesEnabled, toolName, args);
+    const callBase = {
+      id: callId,
+      startedAt,
+      ...(startSummary.kind ? { kind: startSummary.kind } : {}),
+      ...(summariesEnabled && startSummary.argsSummary ? { argsSummary: startSummary.argsSummary } : {}),
+      ...(summariesEnabled && startSummary.cwd ? { cwd: startSummary.cwd } : {}),
+    };
+    try {
+      audit.start?.({
+        tool: toolName,
+        authKind: authContext.kind,
+        ...(callerId ? { caller: callerId } : {}),
+        ...callBase,
+        phase: "start",
+      });
+    } catch {}
     try {
       const rawResult = await tool.handler(args, { authContext });
       let result = rawResult;
@@ -232,6 +278,9 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
         durationMs: Date.now() - started,
         ...(callerId ? { caller: callerId } : {}),
         ...auditExtra(tool, args, result),
+        ...callBase,
+        ...callEndSummary(summariesEnabled, toolName, args, rawResult, undefined),
+        phase: "end",
       });
       return result;
     } catch (error) {
@@ -242,6 +291,9 @@ export function createToolRegistry({ config, auth, audit, agentHub, portProxy, o
         durationMs: Date.now() - started,
         ...(callerId ? { caller: callerId } : {}),
         ...auditExtra(tool, args, undefined),
+        ...callBase,
+        ...callEndSummary(summariesEnabled, toolName, args, undefined, error),
+        phase: "end",
       });
       return errorResult(error);
     }

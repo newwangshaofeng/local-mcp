@@ -40,6 +40,7 @@ import { createSessionController } from "./sessions.js";
 import { DEFAULT_DETAIL_PAGE_LIMIT } from "./sessions/io-cache.js";
 import { createShellManager } from "./shell-manager.js";
 import { createUiStaticAssets, UI_STATIC_ASSET_DEFS } from "./static-assets.js";
+import { createCallBoardService } from "./call-board.js";
 import { createTaskBoardService } from "./task-board.js";
 import { parseSessionFilterValues } from "./ui-db.js";
 
@@ -276,6 +277,7 @@ export function createUiRouter({
   const sseClients = new Map();
   const sessionCtl = createSessionController({ config, agentHub, homeDir, dbPath });
   const taskBoard = createTaskBoardService({ agentHub, config });
+  const callBoard = createCallBoardService({ audit, agentHub, config });
   const sessionStream = createSessionStreamManager({ sessionCtl });
   const shellMgr = createShellManager({ config });
   const imgCache = createImagePreviewCache({ homeDir, cacheDir: imgCacheDir });
@@ -1074,6 +1076,37 @@ export function createUiRouter({
     if (req.method === "GET" && pathname === "/api/ui/skills") {
       const skills = listEnabledSkills();
       sendJson(res, 200, { ok: true, count: skills.length, skills }, SECURITY_HEADERS);
+      return true;
+    }
+
+    // 2a. Call Board endpoints (read-only view over audited MCP tool calls)
+    if (req.method === "GET" && pathname === "/api/ui/calls") {
+      try {
+        const sp = url.searchParams;
+        const result = callBoard.listCalls({
+          client: sp.get("client") || "",
+          tool: sp.get("tool") || "",
+          status: sp.get("status") || "",
+          q: sp.get("q") || "",
+          cwd: sp.get("cwd") || "",
+          since: sp.get("since") || "",
+          gapMs: sp.get("gapMs") || "",
+        });
+        sendJson(res, 200, result, SECURITY_HEADERS);
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: err?.message || "Failed to load calls" }, SECURITY_HEADERS);
+      }
+      return true;
+    }
+
+    if (req.method === "GET" && pathname.startsWith("/api/ui/calls/")) {
+      const callId = decodeURIComponent(pathname.slice("/api/ui/calls/".length));
+      const detail = callId && !callId.includes("/") ? callBoard.getCall(callId, { gapMs: url.searchParams.get("gapMs") || "" }) : null;
+      if (!detail) {
+        sendJson(res, 404, { ok: false, error: "Call not found" }, SECURITY_HEADERS);
+      } else {
+        sendJson(res, 200, detail, SECURITY_HEADERS);
+      }
       return true;
     }
 
