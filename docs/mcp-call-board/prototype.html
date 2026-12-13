@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalMCP 调用看板 · 界面原型</title>
+<style>
+  :root{
+    --bg:#f5f4f1; --rail:#fff; --card:#fff; --ink:#161513; --muted:#666159;
+    --border:rgba(22,21,19,.14); --border-strong:rgba(22,21,19,.32);
+    --gold:#e0ac42; --gold-dark:#b9821e; --green:#1b8a5a; --red:#d13838; --amber:#b45309;
+    --mono:"Chakra Petch",ui-monospace,SFMono-Regular,Consolas,monospace;
+    --sans:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:var(--sans);font-size:14px;color:var(--ink);background:var(--bg);
+    background-image:linear-gradient(rgba(22,21,19,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(22,21,19,.045) 1px,transparent 1px);
+    background-size:28px 28px;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  .mono{font-family:var(--mono)}
+  /* ---------- top bar ---------- */
+  header{height:52px;background:var(--rail);border-bottom:1px solid var(--border-strong);display:flex;align-items:center;gap:16px;padding:0 18px;flex:none}
+  .logo{width:26px;height:26px;background:var(--ink);color:var(--gold);display:grid;place-items:center;font-family:var(--mono);font-weight:700;border-radius:2px}
+  header .brand{font-weight:700;letter-spacing:.02em}
+  header .brand span{color:var(--muted);font-weight:500}
+  header .spacer{flex:1}
+  .link-active{font-family:var(--mono);font-size:13px;border:1px solid var(--border-strong);padding:4px 10px;border-radius:2px;background:#fff}
+  .link-active i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);margin-right:7px}
+  .theme-dot{width:44px;height:22px;border:1px solid var(--ink);border-radius:2px;background:linear-gradient(90deg,#161513 55%,var(--gold) 55%)}
+  /* ---------- layout ---------- */
+  .shell{flex:1;display:flex;min-height:0}
+  nav{width:196px;flex:none;background:var(--rail);border-right:1px solid var(--border);padding:14px 0;display:flex;flex-direction:column;gap:2px}
+  nav a{display:flex;align-items:center;gap:12px;padding:10px 18px;color:var(--ink);text-decoration:none;font-size:14px;position:relative}
+  nav a .code{font-family:var(--mono);color:var(--muted);font-size:13px;width:22px}
+  nav a.sub{padding-left:52px}
+  nav a.active{background:var(--ink);color:#fff;font-weight:700}
+  nav a.active .code{color:var(--gold)}
+  nav a.active::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--gold)}
+  nav a .badge{margin-left:auto;background:var(--amber);color:#fff;font-family:var(--mono);font-size:12px;padding:1px 7px;border-radius:2px}
+  nav .nav-foot{margin-top:auto;padding:12px 18px;color:var(--muted);font-size:13px;border-top:1px solid var(--border)}
+  main{flex:1;min-width:0;display:flex;flex-direction:column;padding:18px 22px;gap:14px}
+  /* ---------- title / stats / filters ---------- */
+  .title-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .title-row h1{font-size:21px}
+  .title-row .tag{font-family:var(--mono);color:var(--muted);font-size:14px}
+  .title-row .count{font-family:var(--mono);color:var(--muted)}
+  .view-toggle{margin-left:auto;display:flex;border:1px solid var(--border-strong);border-radius:2px;overflow:hidden;background:#fff}
+  .view-toggle button{border:0;background:#fff;padding:8px 16px;font-size:14px;cursor:pointer;font-family:var(--sans)}
+  .view-toggle button.on{background:var(--ink);color:#fff;font-weight:700}
+  .live{display:flex;align-items:center;gap:8px;font-size:14px}
+  .switch{width:40px;height:21px;border:1px solid var(--ink);border-radius:2px;background:var(--gold);position:relative;cursor:pointer}
+  .switch::after{content:"";position:absolute;right:2px;top:2px;width:15px;height:15px;background:var(--ink)}
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .stat{background:var(--card);border:1px solid var(--border);border-top:3px solid var(--border-strong);padding:10px 14px;border-radius:2px}
+  .stat .k{font-family:var(--mono);font-size:13px;color:var(--muted)}
+  .stat .v{font-family:var(--mono);font-size:24px;font-weight:700;margin-top:2px}
+  .stat .v small{font-size:14px;color:var(--muted);font-weight:500}
+  .stat.warn{border-top-color:var(--amber)} .stat.warn .v{color:var(--amber)}
+  .stat.ok{border-top-color:var(--green)}
+  .filters{display:flex;gap:10px;flex-wrap:wrap}
+  .filters input,.filters select{height:38px;border:1px solid var(--border-strong);border-radius:2px;background:#fff;padding:0 12px;font-size:14px;font-family:var(--sans)}
+  .filters input{flex:1;min-width:220px}
+  /* ---------- 3 pane ---------- */
+  .panes{flex:1;min-height:0;display:grid;grid-template-columns:320px 1fr 360px;gap:14px}
+  .pane{background:rgba(255,255,255,.55);border:1px solid var(--border);border-radius:2px;display:flex;flex-direction:column;min-height:0}
+  .pane-head{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;
+    background:repeating-linear-gradient(-45deg,rgba(22,21,19,.05) 0 6px,transparent 6px 12px)}
+  .pane-head b{font-size:14px}
+  .pane-head .n{margin-left:auto;font-family:var(--mono);border:1px solid var(--border-strong);background:#fff;padding:0 8px;border-radius:2px}
+  .pane-body{overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  /* session cards */
+  .session{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--border-strong);border-radius:2px;padding:12px;cursor:pointer}
+  .session:hover{border-color:var(--border-strong)}
+  .session.sel{border-color:var(--ink);border-left-color:var(--gold);box-shadow:3px 3px 0 rgba(22,21,19,.14)}
+  .session .row1{display:flex;align-items:center;gap:8px}
+  .client{font-family:var(--mono);font-size:13px;font-weight:700;border:1px solid var(--border-strong);padding:1px 8px;border-radius:2px;background:var(--bg)}
+  .session time{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:13px}
+  .session h3{font-size:14px;line-height:1.45;margin:8px 0 6px;font-weight:600}
+  .session .meta{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:13px;font-family:var(--mono)}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+  .dot.run{background:var(--gold);animation:pulse 1.2s infinite}
+  .dot.ok{background:var(--green)} .dot.fail{background:var(--red)} .dot.wait{background:var(--amber);animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+  .cwd{color:var(--muted);font-size:13px;font-family:var(--mono);word-break:break-all;margin-top:6px}
+  /* timeline */
+  .prompt-box{background:var(--ink);color:#f8f7f4;border-radius:2px;padding:12px 14px}
+  .prompt-box .k{font-family:var(--mono);color:var(--gold);font-size:13px;margin-bottom:5px}
+  .prompt-box p{line-height:1.55}
+  .prompt-box .note{color:#b9b3a6;font-size:13px;margin-top:7px}
+  .round{margin-top:6px}
+  .round-head{display:flex;align-items:center;gap:10px;margin:8px 0}
+  .round-head .r{font-family:var(--mono);font-weight:700;background:var(--ink);color:#fff;padding:2px 10px;border-radius:2px;font-size:13px}
+  .round-head .t{font-family:var(--mono);color:var(--muted);font-size:13px}
+  .round-head::after{content:"";flex:1;border-top:1px dashed var(--border-strong)}
+  .call{background:var(--card);border:1px solid var(--border);border-radius:2px;padding:11px 13px;margin:0 0 9px 18px;position:relative;cursor:pointer}
+  .call::before{content:"";position:absolute;left:-19px;top:0;bottom:-9px;border-left:2px solid var(--border-strong)}
+  .call:last-child::before{bottom:auto;height:22px}
+  .call::after{content:"";position:absolute;left:-24px;top:16px;width:9px;height:9px;border-radius:50%;background:#fff;border:2px solid var(--border-strong)}
+  .call.sel{border-color:var(--ink);box-shadow:3px 3px 0 rgba(22,21,19,.14)}
+  .call .row1{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .tool{font-family:var(--mono);font-weight:700;font-size:14px}
+  .chip{font-size:13px;padding:1px 9px;border-radius:2px;border:1px solid var(--border-strong);font-family:var(--mono)}
+  .chip.ok{color:var(--green);border-color:var(--green)}
+  .chip.run{color:var(--gold-dark);border-color:var(--gold);background:#fdf6e3}
+  .chip.fail{color:var(--red);border-color:var(--red)}
+  .chip.wait{color:#fff;background:var(--amber);border-color:var(--amber)}
+  .chip.read{color:var(--muted)}
+  .call .dur{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:13px}
+  .args{font-family:var(--mono);font-size:13px;background:var(--bg);border:1px solid var(--border);border-radius:2px;padding:7px 10px;margin-top:8px;white-space:pre-wrap;word-break:break-all;line-height:1.5}
+  .result{margin-top:8px;font-size:13px;line-height:1.55;color:#33302a}
+  .result .exit{font-family:var(--mono);font-weight:700}
+  .result pre{font-family:var(--mono);font-size:13px;background:#161513;color:#e8e5dd;border-radius:2px;padding:8px 10px;margin-top:6px;white-space:pre-wrap;word-break:break-all;max-height:110px;overflow:hidden}
+  .progress{height:6px;background:var(--bg);border:1px solid var(--border);margin-top:9px}
+  .progress i{display:block;height:100%;background:var(--gold);width:62%}
+  .call.approval{border-color:var(--amber);background:#fffaf0}
+  /* drawer */
+  .drawer .pane-body{gap:14px}
+  .kv{display:grid;grid-template-columns:88px 1fr;gap:6px 10px;font-size:13px}
+  .kv dt{color:var(--muted);font-family:var(--mono)}
+  .kv dd{font-family:var(--mono);word-break:break-all}
+  .sec-title{font-family:var(--mono);font-weight:700;font-size:13px;border-bottom:1px solid var(--border);padding-bottom:6px}
+  .code{font-family:var(--mono);font-size:13px;background:#161513;color:#e8e5dd;border-radius:2px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;line-height:1.55}
+  .btn{border:1px solid var(--ink);background:#fff;padding:7px 14px;border-radius:2px;cursor:pointer;font-size:14px}
+  .btn.primary{background:var(--ink);color:#fff;font-weight:700}
+  /* kanban */
+  .kanban{flex:1;min-height:0;display:none;grid-template-columns:repeat(4,1fr);gap:14px}
+  .kanban.on{display:grid}
+  .panes.off{display:none}
+  .kcol{background:rgba(255,255,255,.55);border:1px solid var(--border);border-radius:2px;display:flex;flex-direction:column;min-height:0}
+  .kcol .call{margin:0}
+  .kcol .call::before,.kcol .call::after{display:none}
+  .kcol .from{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.45}
+  .empty{color:var(--muted);text-align:center;padding:34px 0;font-size:14px}
+  @media (max-width:1280px){.panes{grid-template-columns:280px 1fr}.drawer{display:none}.stats{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⌁</div>
+  <div class="brand">本地智控 <span>// LocalMCP · ZENITH</span></div>
+  <div class="spacer"></div>
+  <div class="link-active"><i></i>LINK ACTIVE</div>
+  <div class="theme-dot" title="ZENITH / ECLIPSE"></div>
+</header>
+
+<div class="shell">
+  <nav>
+    <a href="#"><span class="code">01</span>接入</a>
+    <a href="#"><span class="code">02</span>权限</a>
+    <a href="#"><span class="code">03</span>工作区</a>
+    <a href="#"><span class="code">04</span>智能体</a>
+    <a href="#" class="sub">任务看板</a>
+    <a href="#" class="sub active">调用看板<span class="badge">1</span></a>
+    <a href="#"><span class="code">05</span>引导</a>
+    <a href="#"><span class="code">06</span>技能</a>
+    <a href="#"><span class="code">07</span>扩展技能</a>
+    <a href="#"><span class="code">08</span>日志</a>
+    <div class="nav-foot">原型 · Mock 数据<br>docs/mcp-call-board/</div>
+  </nav>
+
+  <main>
+    <div class="title-row">
+      <span class="tag">[ 04 // CALLS ]</span>
+      <h1>调用看板</h1>
+      <span class="count" id="headCount"></span>
+      <div class="view-toggle">
+        <button id="btnTrace" class="on" onclick="setView('trace')">按提示词追踪</button>
+        <button id="btnBoard" onclick="setView('board')">状态看板</button>
+      </div>
+      <label class="live">实时刷新 <span class="switch" title="SSE 推送"></span></label>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">今日调用</div><div class="v">128 <small>次</small></div></div>
+      <div class="stat ok"><div class="k">成功率</div><div class="v">96.9<small>%</small></div></div>
+      <div class="stat"><div class="k">平均耗时</div><div class="v">1.8<small>s</small></div></div>
+      <div class="stat warn"><div class="k">等待授权 / 执行中</div><div class="v">1 <small>/ 2</small></div></div>
+      <div class="stat"><div class="k">活跃会话</div><div class="v">3 <small>个客户端</small></div></div>
+    </div>
+
+    <div class="filters">
+      <input placeholder="搜索工具、命令、路径、会话…">
+      <select><option>全部客户端</option><option>Gemini</option><option>Claude</option><option>Quick</option><option>Muse</option></select>
+      <select><option>全部工具</option><option>run_shell</option><option>read_file</option><option>edit_file</option><option>agent_dispatch</option></select>
+      <select><option>全部状态</option><option>执行中</option><option>等待授权</option><option>已完成</option><option>失败</option></select>
+      <select><option>全部目录</option><option>cadence-board-task16-impl</option><option>local-mcp</option></select>
+    </div>
+
+    <!-- ===== 视图一：按提示词追踪 ===== -->
+    <div class="panes" id="traceView">
+      <section class="pane">
+        <div class="pane-head"><span class="dot run"></span><b>提示词会话</b><span class="n" id="sessCount"></span></div>
+        <div class="pane-body" id="sessionList"></div>
+      </section>
+
+      <section class="pane">
+        <div class="pane-head"><b id="traceTitle">调用追踪</b><span class="n mono" id="traceMeta"></span></div>
+        <div class="pane-body" id="traceBody"></div>
+      </section>
+
+      <section class="pane drawer">
+        <div class="pane-head"><b>调用详情</b><span class="n mono" id="detailId"></span></div>
+        <div class="pane-body" id="detailBody"></div>
+      </section>
+    </div>
+
+    <!-- ===== 视图二：状态看板 ===== -->
+    <div class="kanban" id="boardView"></div>
+  </main>
+</div>
+
+<script>
+const SESSIONS = [
+ {
+  id:"s1", client:"Gemini", time:"12:04", status:"run", statusText:"执行中",
+  title:"重跑 clippy + bot:: / feishu:: 单测，全绿后派 Droid 构建最新 release exe",
+  prompt:"在 D:\\workspace\\cadence-board-task16-impl 重跑 cargo clippy -p feishu-adapter -p server --all-targets -- -D warnings 以及 bot:: / feishu:: 单元测试，确认全绿后立即派 Droid 构建包含实时进度刷新的最新 release cadence-board.exe。",
+  promptNote:"提示词原文服务端不可见，此处为原型示意；真实标题由首个调用参数推断，可手动改名。",
+  cwd:"D:\\workspace\\cadence-board-task16-impl", rounds:4, calls:9, dur:"3m 12s",
+  trace:[
+   {round:1,time:"12:04:31",note:"并行发起 2 次调用",calls:[
+     {id:"c1",tool:"computer_status",kind:"只读",status:"ok",dur:"0.4s",args:"{}",result:"LocalMCP 0.2.7 · 允许根目录 C:\\ / D:\\ · 29 个工具"},
+     {id:"c2",tool:"run_shell",kind:"执行",status:"ok",dur:"1.2s",args:"git -C D:\\workspace\\cadence-board-task16-impl status --short --branch",result:"exit 0 · 分支 feat/task-16-main-bot-impl，工作区干净",out:"## feat/task-16-main-bot-impl...origin/feat/task-16-main-bot-impl"}
+   ]},
+   {round:2,time:"12:04:58",note:"确认工具链后跑 clippy",calls:[
+     {id:"c3",tool:"run_shell",kind:"执行",status:"ok",dur:"48s",args:"cargo clippy -p feishu-adapter -p server --all-targets -- -D warnings",result:"exit 0 · 0 warnings",out:"    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.31s"}
+   ]},
+   {round:3,time:"12:06:10",note:"跑单元测试",calls:[
+     {id:"c4",tool:"run_shell",kind:"执行",status:"run",dur:"已运行 1m 04s",args:"cargo test -p server bot:: feishu::",result:"运行中… 已输出 212 行",out:"running 86 tests\ntest bot::classifier::tests::threshold ... ok\ntest feishu::intake::tests::promote ... ok",progress:62}
+   ]},
+   {round:4,time:"—",note:"等待上一轮结果后由模型决定",calls:[
+     {id:"c5",tool:"agent_dispatch",kind:"派发",status:"wait",dur:"待发起",args:"target=droid · 构建 release cadence-board.exe（预计）",result:"模型尚未发起；若 Gemini 弹出「始终允许」授权，服务端要等调用到达后才可见",approval:true}
+   ]}
+  ]
+ },
+ {
+  id:"s2", client:"Muse", time:"11:16", status:"ok", statusText:"已完成",
+  title:"核查三个 cadence-board worktree 关系，归档 Spec 并清理冗余分支",
+  prompt:"用 localmcp 看看 cadence-board-task16-impl / task16-bot / main-bot 三个代码分支之间的关系（后续两轮：归档清理、提交推送）",
+  promptNote:"同一会话连续三条提示词，按空闲间隔切分为三个提示词组；此处合并展示最近一组。",
+  cwd:"D:\\workspace\\cadence-board", rounds:3, calls:7, dur:"14m 02s",
+  trace:[
+   {round:1,time:"11:16:24",note:"只读摸底",calls:[
+     {id:"c6",tool:"run_powershell",kind:"执行",status:"ok",dur:"5.7s",args:"git worktree / branch / HEAD / status × 3 个目录",result:"exit 0 · 三者是同一主仓的 worktree，仅 impl 有提交"},
+     {id:"c7",tool:"run_powershell",kind:"执行",status:"ok",dur:"4.5s",args:"diff --stat main..impl + 文件哈希对比",result:"exit 0 · impl 40 文件 +17,954 行；main-bot Spec 为独有草稿"}
+   ]},
+   {round:2,time:"11:19:51",note:"归档 + 清理",calls:[
+     {id:"c8",tool:"run_powershell",kind:"写入",status:"ok",dur:"4.3s",args:"Copy-Item Spec/迁移草稿 → docs/tasks/archive/ + SHA256 校验",result:"exit 0 · 两文件哈希与源一致"},
+     {id:"c9",tool:"run_powershell",kind:"写入",status:"ok",dur:"34s",args:"git worktree remove ×2 + branch -d ×2",result:"exit 0 · worktree list 仅剩 main 与 impl"}
+   ]},
+   {round:3,time:"11:31:40",note:"提交推送",calls:[
+     {id:"c10",tool:"run_powershell",kind:"写入",status:"ok",dur:"8.9s",args:"git add docs/tasks/archive/ && commit && push",result:"exit 0 · f58031a 已推送，HEAD 与 origin 一致",out:"2f788e6..f58031a  feat/task-16-main-bot-impl -> feat/task-16-main-bot-impl"}
+   ]}
+  ]
+ },
+ {
+  id:"s3", client:"Quick", time:"10:47", status:"fail", statusText:"有失败",
+  title:"给 LocalMCP 加 batch_files 批量文件工具并跑测试",
+  prompt:"实现 batch_files 工具（一次调用多文件读写），补测试后提交。",
+  promptNote:"标题由首个 write_file 路径 + 工具序列推断。",
+  cwd:"D:\\workspace\\local-mcp-wt-droid", rounds:5, calls:16, dur:"22m 41s",
+  trace:[
+   {round:1,time:"10:47:03",note:"读需求与现有工具注册",calls:[
+     {id:"c11",tool:"read_file",kind:"只读",status:"ok",dur:"0.3s",args:"docs/batch-files/REQUIREMENT.md",result:"读取 6.2 KB"},
+     {id:"c12",tool:"search_files",kind:"只读",status:"ok",dur:"0.8s",args:"pattern=createToolRegistry path=src/",result:"命中 4 处"}
+   ]},
+   {round:2,time:"10:52:19",note:"写实现",calls:[
+     {id:"c13",tool:"write_file",kind:"写入",status:"ok",dur:"0.5s",args:"src/tools/batch-files.js（新建 412 行）",result:"写入成功"},
+     {id:"c14",tool:"edit_file",kind:"写入",status:"ok",dur:"0.4s",args:"src/tools/registry.js 注册 batch_files",result:"替换 1 处"}
+   ]},
+   {round:3,time:"11:02:44",note:"测试失败后修复",calls:[
+     {id:"c15",tool:"run_shell",kind:"执行",status:"fail",dur:"31s",args:"npm test",result:"exit 1 · 2 个用例失败（路径越界校验）",out:"✖ batch_files rejects path escape\n✖ batch_files dry-run counts"},
+     {id:"c16",tool:"edit_file",kind:"写入",status:"ok",dur:"0.4s",args:"src/tools/batch-files.js 修复越界校验",result:"替换 2 处"}
+   ]}
+  ]
+ }
+];
+
+let curSession = SESSIONS[0], curCall = null;
+const statusChip = c => ({ok:'<span class="chip ok">✓ 成功</span>',run:'<span class="chip run">● 执行中</span>',
+  fail:'<span class="chip fail">✕ 失败</span>',wait:'<span class="chip wait">等待授权/发起</span>'}[c.status]);
+
+function renderSessions(){
+  document.getElementById('sessCount').textContent = SESSIONS.length;
+  document.getElementById('headCount').textContent = SESSIONS.reduce((a,s)=>a+s.calls,0) + " 次调用 · " + SESSIONS.length + " 个提示词会话";
+  document.getElementById('sessionList').innerHTML = SESSIONS.map(s=>`
+    <article class="session ${s===curSession?'sel':''}" onclick="selectSession('${s.id}')">
+      <div class="row1"><span class="dot ${s.status}"></span><span class="client">${s.client}</span>
+        <span class="chip ${s.status==='ok'?'ok':s.status==='fail'?'fail':'run'}">${s.statusText}</span><time>${s.time}</time></div>
+      <h3>${s.title}</h3>
+      <div class="meta"><span>${s.rounds} 轮</span><span>${s.calls} 次调用</span><span>${s.dur}</span></div>
+      <div class="cwd">▸ ${s.cwd}</div>
+    </article>`).join("");
+}
+function callCard(c, fromTitle){
+  return `<article class="call ${c.approval?'approval':''} ${curCall&&curCall.id===c.id?'sel':''}" onclick="selectCall('${c.id}')">
+    <div class="row1"><span class="tool">${c.tool}</span><span class="chip read">${c.kind}</span>${statusChip(c)}
+      <span class="dur">${c.dur}</span></div>
+    <div class="args">${c.args}</div>
+    <div class="result"><span class="exit">结果</span> · ${c.result}${c.out?`<pre>${c.out}</pre>`:""}</div>
+    ${c.progress?`<div class="progress"><i style="width:${c.progress}%"></i></div>`:""}
+    ${fromTitle?`<div class="from">来自提示词：${fromTitle}</div>`:""}
+  </article>`;
+}
+function renderTrace(){
+  const s = curSession;
+  document.getElementById('traceTitle').textContent = s.client + " · 调用追踪";
+  document.getElementById('traceMeta').textContent = `${s.rounds} 轮 / ${s.calls} 次`;
+  document.getElementById('traceBody').innerHTML = `
+    <div class="prompt-box"><div class="k">PROMPT · ${s.time} · ${s.client}</div><p>${s.prompt}</p>
+      <div class="note">${s.promptNote}</div></div>` +
+    s.trace.map(r=>`<div class="round">
+      <div class="round-head"><span class="r">第 ${r.round} 轮</span><span class="t">${r.time} · ${r.note}</span></div>
+      ${r.calls.map(c=>callCard(c)).join("")}</div>`).join("");
+}
+function allCalls(){ return SESSIONS.flatMap(s=>s.trace.flatMap(r=>r.calls.map(c=>({...c,session:s,round:r.round})))); }
+function selectCall(id){
+  curCall = allCalls().find(c=>c.id===id);
+  const c = curCall;
+  document.getElementById('detailId').textContent = "#" + c.id;
+  document.getElementById('detailBody').innerHTML = `
+    <div class="row1" style="display:flex;gap:9px;align-items:center"><span class="tool" style="font-size:17px">${c.tool}</span>${statusChip(c)}</div>
+    <dl class="kv">
+      <dt>客户端</dt><dd>${c.session.client}（caller: ${c.session.client.toLowerCase()}:sess-…）</dd>
+      <dt>所属提示词</dt><dd style="font-family:var(--sans)">${c.session.title}</dd>
+      <dt>轮次</dt><dd>第 ${c.round} 轮</dd>
+      <dt>工作目录</dt><dd>${c.session.cwd}</dd>
+      <dt>耗时</dt><dd>${c.dur}</dd>
+      <dt>鉴权</dt><dd>secret-key / OAuth</dd>
+    </dl>
+    <div><div class="sec-title">参数（脱敏摘要）</div><div class="code" style="margin-top:8px">${c.args}</div></div>
+    <div><div class="sec-title">结果摘要</div><div class="result" style="margin-top:8px">${c.result}${c.out?`<pre style="font-family:var(--mono);background:#161513;color:#e8e5dd;border-radius:2px;padding:8px 10px;margin-top:6px;white-space:pre-wrap">${c.out}</pre>`:""}</div></div>
+    <div style="display:flex;gap:10px"><button class="btn">复制原始 JSON</button><button class="btn">在日志页查看</button></div>
+    <p style="color:var(--muted);font-size:13px;line-height:1.6">参数与结果只存摘要（截断 + 密钥脱敏），完整内容按保留策略可选落盘；只读/写入/执行用 chip 区分，写入类可展开 diff。</p>`;
+  renderTrace();
+}
+function selectSession(id){
+  curSession = SESSIONS.find(s=>s.id===id);
+  renderSessions(); renderTrace();
+  const first = curSession.trace[0].calls[0]; selectCall(first.id);
+}
+function renderBoard(){
+  const cols = [["wait","等待授权 / 待发起"],["run","执行中"],["ok","已完成"],["fail","失败"]];
+  document.getElementById('boardView').innerHTML = cols.map(([st,label])=>{
+    const items = allCalls().filter(c=>c.status===st);
+    return `<section class="kcol"><div class="pane-head"><span class="dot ${st}"></span><b>${label}</b><span class="n">${items.length}</span></div>
+      <div class="pane-body">${items.length?items.map(c=>callCard(c,c.session.client+" · "+c.session.title)).join(""):'<div class="empty">暂无调用</div>'}</div></section>`;
+  }).join("");
+}
+function setView(v){
+  document.getElementById('btnTrace').classList.toggle('on',v==='trace');
+  document.getElementById('btnBoard').classList.toggle('on',v==='board');
+  document.getElementById('traceView').classList.toggle('off',v!=='trace');
+  document.getElementById('boardView').classList.toggle('on',v==='board');
+  if(v==='board') renderBoard();
+}
+renderSessions(); renderTrace(); selectCall('c4');
+</script>
+</body>
+</html>

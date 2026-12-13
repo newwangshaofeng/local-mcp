@@ -271,6 +271,7 @@ export function createRuntimeConfig({ cwd = process.cwd(), env = process.env, co
     allowAppleScript: (env.ALLOW_APPLESCRIPT ?? (platform === "darwin" ? "1" : "0")) === "1",
     allowGui: env.ALLOW_GUI === "1",
     allowAgents: (env.ALLOW_AGENTS ?? "1") === "1",
+    auditCallSummaries: (env.AUDIT_CALL_SUMMARIES ?? "1") === "1",
     controlPin: String(env.LOCAL_CONTROL_PIN ?? ""),
     requireOAuthApprovalPin: env.OAUTH_REQUIRE_APPROVAL_PIN === "1",
     oauthTokenTtlSeconds: Number(env.OAUTH_TOKEN_TTL_SECONDS ?? 2592000),
@@ -316,6 +317,7 @@ export function createRuntimeConfig({ cwd = process.cwd(), env = process.env, co
       state.allowAppleScript = (pick("ALLOW_APPLESCRIPT") ?? (platform === "darwin" ? "1" : "0")) === "1";
       state.allowGui = pick("ALLOW_GUI") === "1";
       state.allowAgents = (pick("ALLOW_AGENTS") ?? "1") === "1";
+      state.auditCallSummaries = (pick("AUDIT_CALL_SUMMARIES") ?? "1") === "1";
       state.controlPin = String(pick("LOCAL_CONTROL_PIN") ?? "");
       state.requireOAuthApprovalPin = pick("OAUTH_REQUIRE_APPROVAL_PIN") === "1";
       state.publicMcpUrl = String(pick("PUBLIC_MCP_URL") ?? "").trim();

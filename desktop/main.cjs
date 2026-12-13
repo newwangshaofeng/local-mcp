@@ -1589,6 +1589,11 @@ async function doOpenDir(){
         this.win.webContents.send("mcp-desktop:task-event", entry);
       }
     });
+    this.runtime.on("call-event", (entry) => {
+      if (this.win && !this.win.isDestroyed()) {
+        this.win.webContents.send("mcp-desktop:call-event", entry);
+      }
+    });
     this.runtime.on("log-line", (entry) => {
       if (this.win && !this.win.isDestroyed() && this.win.isVisible() && !this.win.isMinimized()) {
         this.win.webContents.send("mcp-desktop:log-line", entry);
@@ -2223,6 +2228,10 @@ async function doOpenDir(){
           return await this.runtime.getAgentQuotas({
             forceRefresh: Boolean(payload?.forceRefresh || payload?.refresh),
           });
+        case "listCalls":
+          return await this.runtime.listCalls(payload || {});
+        case "getCallDetail":
+          return await this.runtime.getCallDetail(payload?.callId);
         case "listTasks":
           return await this.runtime.listTasks(payload || {});
         case "getTaskDetail":
