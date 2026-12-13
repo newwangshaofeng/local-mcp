@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "LocalMCP AI Studio Bridge",
+  "name": "LocalMCP AI Studio 桥接",
   "version": "0.1.0",
-  "description": "Connect Google AI Studio (Build & Playground) directly to your LocalMCP server.",
+  "description": "将 Google AI Studio（Build 与 Playground）直连至本机或公网 LocalMCP 服务。",
   "permissions": ["storage"],
   "host_permissions": [
     "https://aistudio.google.com/*",

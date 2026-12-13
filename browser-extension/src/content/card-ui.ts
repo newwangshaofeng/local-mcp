@@ -240,21 +240,32 @@ function summarizeArgs(args: Record<string, unknown>): string {
 function stateBadgeInfo(state: CardExecutionState, readOnly: boolean): { text: string; cls: string } {
   switch (state) {
     case "streaming":
-      return { text: "Streaming", cls: "localmcp-badge-muted" };
+      return { text: "输出中", cls: "localmcp-badge-muted" };
     case "stalled":
-      return { text: "Stalled", cls: "localmcp-badge-err" };
+      return { text: "输出中断", cls: "localmcp-badge-err" };
     case "historical":
-      return { text: "Historical", cls: "localmcp-badge-muted" };
+      return { text: "历史记录", cls: "localmcp-badge-muted" };
     case "pending_approval":
-      return { text: readOnly ? "Ready" : "Needs approval", cls: "localmcp-badge" };
+      return { text: readOnly ? "就绪" : "待确认", cls: "localmcp-badge" };
     case "queued":
-      return { text: "Queued", cls: "localmcp-badge" };
+      return { text: "排队中", cls: "localmcp-badge" };
     case "running":
-      return { text: "Running", cls: "localmcp-badge" };
+      return { text: "执行中", cls: "localmcp-badge" };
     case "done":
-      return { text: "Done", cls: "localmcp-badge-ok" };
+      return { text: "已完成", cls: "localmcp-badge-ok" };
     case "error":
-      return { text: "Error", cls: "localmcp-badge-err" };
+      return { text: "失败", cls: "localmcp-badge-err" };
+  }
+}
+
+function policyDisplayLabel(policy: AutoExecutePolicy): string {
+  switch (policy) {
+    case "readonly":
+      return "只读";
+    case "all":
+      return "全部";
+    case "off":
+      return "关闭";
   }
 }
 
@@ -337,7 +348,8 @@ export class CardUiManager {
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
       cancelBtn.className = "localmcp-btn";
-      cancelBtn.textContent = "Cancel";
+      cancelBtn.dataset.action = "cancel";
+      cancelBtn.textContent = "取消";
       cancelBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -349,7 +361,8 @@ export class CardUiManager {
       runBtn.type = "button";
       runBtn.className =
         vm.state === "pending_approval" ? "localmcp-btn localmcp-btn-primary" : "localmcp-btn";
-      runBtn.textContent = vm.state === "done" || vm.state === "error" ? "Re-run" : "Run";
+      runBtn.dataset.action = "run";
+      runBtn.textContent = vm.state === "done" || vm.state === "error" ? "重新运行" : "运行";
       runBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -362,7 +375,8 @@ export class CardUiManager {
       const insertBtn = document.createElement("button");
       insertBtn.type = "button";
       insertBtn.className = "localmcp-btn";
-      insertBtn.textContent = "Insert Result";
+      insertBtn.dataset.action = "insert-result";
+      insertBtn.textContent = "插入结果";
       insertBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -376,7 +390,7 @@ export class CardUiManager {
     const argsDetails = document.createElement("details");
     argsDetails.className = "localmcp-details";
     const argsSummary = document.createElement("summary");
-    argsSummary.textContent = "Parameters";
+    argsSummary.textContent = "参数";
     const argsPre = document.createElement("pre");
     argsPre.textContent = JSON.stringify(vm.call.args, null, 2);
     argsDetails.append(argsSummary, argsPre);
@@ -387,7 +401,7 @@ export class CardUiManager {
       outDetails.className = "localmcp-details";
       if (vm.state === "error") outDetails.open = true;
       const outSummary = document.createElement("summary");
-      outSummary.textContent = "Result";
+      outSummary.textContent = "返回结果";
       const outPre = document.createElement("pre");
       outPre.textContent = vm.outputText;
       outDetails.append(outSummary, outPre);
@@ -414,7 +428,7 @@ export class CardUiManager {
     const foldBar = document.createElement("div");
     foldBar.className = "localmcp-bubble-fold";
     const info = document.createElement("span");
-    info.textContent = `LocalMCP Tool Result (${count})`;
+    info.textContent = `LocalMCP 工具结果（${count}）`;
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
     toggleBtn.className = "localmcp-btn";
@@ -468,12 +482,13 @@ export class CardUiManager {
     dot.className = connected ? "localmcp-dot localmcp-dot-ok" : "localmcp-dot localmcp-dot-err";
 
     const status = document.createElement("span");
-    status.textContent = connected ? `LocalMCP (${toolCount})` : "LocalMCP Offline";
+    status.textContent = connected ? `LocalMCP（${toolCount} 工具）` : "LocalMCP 未连接";
 
     const injectBtn = document.createElement("button");
     injectBtn.type = "button";
     injectBtn.className = "localmcp-btn localmcp-btn-primary";
-    injectBtn.textContent = "Inject Tools";
+    injectBtn.dataset.action = "inject-tools";
+    injectBtn.textContent = "注入工具";
     injectBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -483,7 +498,8 @@ export class CardUiManager {
     const policyBtn = document.createElement("button");
     policyBtn.type = "button";
     policyBtn.className = "localmcp-btn";
-    policyBtn.textContent = `Auto: ${policy}`;
+    policyBtn.dataset.action = "cycle-policy";
+    policyBtn.textContent = `自动：${policyDisplayLabel(policy)}`;
     policyBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -496,7 +512,8 @@ export class CardUiManager {
       const retryBtn = document.createElement("button");
       retryBtn.type = "button";
       retryBtn.className = "localmcp-btn";
-      retryBtn.textContent = "Reconnect";
+      retryBtn.dataset.action = "reconnect";
+      retryBtn.textContent = "重连";
       retryBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();

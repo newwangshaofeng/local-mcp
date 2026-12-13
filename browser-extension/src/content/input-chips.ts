@@ -96,7 +96,7 @@ export class InputChipsManager {
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "localmcp-btn localmcp-btn-ghost";
-    closeBtn.textContent = "Close";
+    closeBtn.textContent = "关闭";
     closeBtn.addEventListener("click", () => this.hidePreview());
     header.append(title, closeBtn);
 
@@ -148,7 +148,7 @@ export class InputChipsManager {
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "localmcp-chip-remove";
-      removeBtn.setAttribute("aria-label", `Remove ${chip.label}`);
+      removeBtn.setAttribute("aria-label", `移除 ${chip.label}`);
       removeBtn.textContent = "×";
       removeBtn.addEventListener("click", (e) => {
         e.preventDefault();

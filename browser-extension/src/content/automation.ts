@@ -196,7 +196,7 @@ export class AutomationController {
             block.stalledIds.has(call.callId)
           ) {
             existing.state = "stalled";
-            existing.errorHint = "Tool call stream stalled before function_call_end.";
+            existing.errorHint = "工具调用流式输出中断，未收到 function_call_end。";
           } else if (existing.state === "streaming" && call.status === "complete") {
             this.transitionCompletedCall(existing, policy);
           }
@@ -221,7 +221,7 @@ export class AutomationController {
           readOnly,
           errorHint:
             initialState === "stalled"
-              ? "Tool call stream stalled before function_call_end."
+              ? "工具调用流式输出中断，未收到 function_call_end。"
               : undefined,
         };
         this.records.set(key, rec);
@@ -309,7 +309,7 @@ export class AutomationController {
       this.updateKeepAlive();
     }
     rec.state = "error";
-    rec.errorHint = "Cancelled";
+    rec.errorHint = "已取消";
     this.renderRecord(rec);
   }
 
@@ -343,7 +343,7 @@ export class AutomationController {
     const prompt = buildSystemInstructions(tools, serverInstructions, config);
     this.chips.addChip({
       kind: "instructions",
-      label: `LocalMCP 指令 (${tools.length} tools)`,
+      label: `LocalMCP 指令（${tools.length} 工具）`,
       content: prompt,
     });
   }

@@ -19,10 +19,10 @@ function renderSnapshot(snap: BridgeStateSnapshot): void {
   const label = snap.serverInfo?.name
     ? `${snap.serverInfo.name}${snap.serverInfo.version ? ` v${snap.serverInfo.version}` : ""}`
     : snap.connected
-      ? "LocalMCP Connected"
-      : "LocalMCP Disconnected";
+      ? "LocalMCP 已连接"
+      : "LocalMCP 未连接";
   serverNameEl.textContent = label;
-  toolCountEl.textContent = `${snap.tools.length} tools`;
+  toolCountEl.textContent = `${snap.tools.length} 个工具`;
 
   endpointInput.value = snap.config.endpoint;
   secretInput.value = snap.config.secretKey;
@@ -60,7 +60,7 @@ function syncEndpointInput(notifyIfExtracted = false): { endpoint: string; secre
     endpointInput.value = parsed.endpoint;
     secretInput.value = parsed.secretKey;
     if (notifyIfExtracted) {
-      saveStatus.textContent = "Detected secret-key from URL.";
+      saveStatus.textContent = "已从连接地址自动提取访问密钥。";
     }
   }
   return { endpoint: parsed.endpoint, secretKey: parsed.secretKey };
@@ -79,17 +79,17 @@ document.getElementById("open-options")?.addEventListener("click", () => {
 });
 
 document.getElementById("btn-reconnect")?.addEventListener("click", async () => {
-  saveStatus.textContent = "Reconnecting...";
+  saveStatus.textContent = "正在重新连接...";
   const snap = await sendBg<BridgeStateSnapshot>({ type: "POPUP_RECONNECT" });
   renderSnapshot(snap);
-  saveStatus.textContent = snap.connected ? "Connected" : "Connection failed";
+  saveStatus.textContent = snap.connected ? "已连接" : "连接失败";
 });
 
 document.getElementById("btn-refresh")?.addEventListener("click", async () => {
-  saveStatus.textContent = "Refreshing tools...";
+  saveStatus.textContent = "正在刷新工具列表...";
   const snap = await sendBg<BridgeStateSnapshot>({ type: "POPUP_REFRESH_TOOLS" });
   renderSnapshot(snap);
-  saveStatus.textContent = `Loaded ${snap.tools.length} tools`;
+  saveStatus.textContent = `已加载 ${snap.tools.length} 个工具`;
 });
 
 document.getElementById("btn-save")?.addEventListener("click", async () => {
@@ -97,17 +97,17 @@ document.getElementById("btn-save")?.addEventListener("click", async () => {
   const autoExecutePolicy = policySelect.value as AutoExecutePolicy;
 
   if (!/^https?:\/\//i.test(endpoint)) {
-    saveStatus.textContent = "Endpoint must start with http:// or https://";
+    saveStatus.textContent = "接口地址必须以 http:// 或 https:// 开头。";
     return;
   }
 
   const permitted = await requestHostPermissionIfNeeded(endpoint);
   if (!permitted) {
-    saveStatus.textContent = "Host permission denied for remote HTTP endpoint.";
+    saveStatus.textContent = "远程 HTTP 站点权限被拒绝。";
     return;
   }
 
-  saveStatus.textContent = "Saving & connecting...";
+  saveStatus.textContent = "正在保存并连接...";
   const snap = await sendBg<BridgeStateSnapshot>({
     type: "POPUP_UPDATE_PREFS",
     forceReconnect: true,
@@ -115,8 +115,8 @@ document.getElementById("btn-save")?.addEventListener("click", async () => {
   });
   renderSnapshot(snap);
   saveStatus.textContent = snap.connected
-    ? `Saved & connected (${snap.tools.length} tools)`
-    : snap.lastError?.message || "Saved (offline)";
+    ? `已保存并连接（共 ${snap.tools.length} 个工具）`
+    : snap.lastError?.message || "已保存（未连接）";
 });
 
 document.getElementById("btn-paste-pair")?.addEventListener("click", async () => {
@@ -124,14 +124,14 @@ document.getElementById("btn-paste-pair")?.addEventListener("click", async () =>
     const text = await navigator.clipboard.readText();
     const parsed = parsePairingJson(text);
     if (!parsed) {
-      saveStatus.textContent = "Clipboard does not contain a valid MCP URL or pairing JSON.";
+      saveStatus.textContent = "剪贴板中未检测到有效的 MCP 地址或配对 JSON。";
       return;
     }
     if (parsed.endpoint) endpointInput.value = parsed.endpoint;
     if (parsed.secretKey !== undefined) secretInput.value = parsed.secretKey;
-    saveStatus.textContent = "Loaded from clipboard. Click Save & Connect.";
+    saveStatus.textContent = "已从剪贴板载入，请点击“保存并连接”。";
   } catch {
-    saveStatus.textContent = "Unable to read clipboard.";
+    saveStatus.textContent = "无法读取剪贴板内容。";
   }
 });
 

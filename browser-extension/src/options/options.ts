@@ -40,7 +40,7 @@ function syncEndpointFields(notifyIfExtracted = false): { endpoint: string; secr
     endpointEl.value = parsed.endpoint;
     secretEl.value = parsed.secretKey;
     if (notifyIfExtracted) {
-      statusEl.textContent = "Detected secret-key from URL. Click Save Settings.";
+      statusEl.textContent = "已从连接地址自动提取访问密钥，请点击“保存设置”。";
     }
   }
   return { endpoint: parsed.endpoint, secretKey: parsed.secretKey };
@@ -68,8 +68,8 @@ function render(snap: BridgeStateSnapshot): void {
 
   if (snap.tools.length === 0) {
     toolsContainer.textContent = snap.connected
-      ? "No tools exposed by LocalMCP."
-      : "Connect to LocalMCP to view and toggle individual tools.";
+      ? "LocalMCP 当前未暴露可用工具。"
+      : "连接到 LocalMCP 后可查看并勾选单个工具。";
     return;
   }
 
@@ -90,7 +90,7 @@ function render(snap: BridgeStateSnapshot): void {
     if (tool.annotations?.readOnlyHint) {
       const tag = document.createElement("span");
       tag.className = "tool-tag";
-      tag.textContent = "RO";
+      tag.textContent = "只读";
       label.appendChild(tag);
     }
 
@@ -115,26 +115,26 @@ function collectDisabledTools(): string[] {
 document.getElementById("btn-apply-pair")?.addEventListener("click", () => {
   const parsed = parsePairingJson(pairingEl.value);
   if (!parsed) {
-    statusEl.textContent = "Invalid MCP URL or pairing JSON.";
+    statusEl.textContent = "连接地址或配对 JSON 格式无效。";
     return;
   }
   if (parsed.endpoint) endpointEl.value = parsed.endpoint;
   if (parsed.secretKey !== undefined) secretEl.value = parsed.secretKey;
-  statusEl.textContent = "Connection fields populated. Click Save Settings.";
+  statusEl.textContent = "已填入连接信息，请点击“保存设置”。";
 });
 
 document.getElementById("btn-save")?.addEventListener("click", async () => {
   const { endpoint, secretKey } = syncEndpointFields(false);
   if (!/^https?:\/\//i.test(endpoint)) {
-    statusEl.textContent = "Endpoint must start with http:// or https://";
+    statusEl.textContent = "接口地址必须以 http:// 或 https:// 开头。";
     return;
   }
   const permitted = await requestHostPermissionIfNeeded(endpoint);
   if (!permitted) {
-    statusEl.textContent = "Remote HTTP host permission denied.";
+    statusEl.textContent = "远程 HTTP 站点权限被拒绝。";
     return;
   }
-  statusEl.textContent = "Saving & connecting...";
+  statusEl.textContent = "正在保存并连接...";
   const snap = await sendBg<BridgeStateSnapshot>({
     type: "POPUP_UPDATE_PREFS",
     forceReconnect: true,
@@ -150,8 +150,8 @@ document.getElementById("btn-save")?.addEventListener("click", async () => {
   });
   render(snap);
   statusEl.textContent = snap.connected
-    ? `Saved & connected (${snap.tools.length} tools)`
-    : `Saved (${snap.lastError?.message || "offline"})`;
+    ? `已保存并连接（共 ${snap.tools.length} 个工具）`
+    : `已保存（${snap.lastError?.message || "未连接"}）`;
 });
 
 document.getElementById("btn-reconnect")?.addEventListener("click", async () => {
@@ -164,27 +164,28 @@ document.getElementById("btn-reconnect")?.addEventListener("click", async () => 
   ) {
     const permitted = await requestHostPermissionIfNeeded(endpoint);
     if (!permitted) {
-      statusEl.textContent = "Remote HTTP host permission denied.";
+      statusEl.textContent = "远程 HTTP 站点权限被拒绝。";
       return;
     }
-    statusEl.textContent = "Connecting...";
+    statusEl.textContent = "正在连接...";
     const snap = await sendBg<BridgeStateSnapshot>({
       type: "POPUP_UPDATE_PREFS",
+      forceReconnect: true,
       patch: { endpoint, secretKey },
     });
     render(snap);
     statusEl.textContent = snap.connected
-      ? `Connected (${snap.tools.length} tools)`
-      : snap.lastError?.message || "Connection failed";
+      ? `已连接（共 ${snap.tools.length} 个工具）`
+      : snap.lastError?.message || "连接失败";
     return;
   }
 
-  statusEl.textContent = "Reconnecting...";
+  statusEl.textContent = "正在重连...";
   const snap = await sendBg<BridgeStateSnapshot>({ type: "POPUP_RECONNECT" });
   render(snap);
   statusEl.textContent = snap.connected
-    ? `Connected (${snap.tools.length} tools)`
-    : snap.lastError?.message || "Connection failed";
+    ? `已连接（共 ${snap.tools.length} 个工具）`
+    : snap.lastError?.message || "连接失败";
 });
 
 void sendBg<BridgeStateSnapshot>({ type: "POPUP_GET_STATE" }).then(render);

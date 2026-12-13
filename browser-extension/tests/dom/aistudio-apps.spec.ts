@@ -196,7 +196,7 @@ describe("AI Studio Build DOM integration (Playwright)", () => {
       expect(callsBeforeSubmit).toBe(0);
 
       // 2. Click Inject Tools -> chip mounts above input, Monaco stays untouched
-      await page.click('[data-localmcp-ui="control-bar"] button:has-text("Inject Tools")');
+      await page.click('[data-localmcp-ui="control-bar"] button[data-action="inject-tools"]');
       await page.waitForSelector(".localmcp-chip");
       await page.fill("#chat-input", "Please inspect README.md");
 

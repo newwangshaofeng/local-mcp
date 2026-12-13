@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>LocalMCP AI Studio Bridge</title>
+    <title>LocalMCP AI Studio 桥接</title>
     <style>
       :root {
         color-scheme: dark;
@@ -23,7 +23,7 @@
         width: 360px;
         background: var(--bg);
         color: var(--text);
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
         font-size: 13px;
         line-height: 1.45;
       }
@@ -85,43 +85,43 @@
       <div class="header">
         <div class="brand">
           <span id="status-dot" class="dot"></span>
-          <span>LocalMCP Bridge</span>
+          <span>LocalMCP 桥接</span>
         </div>
-        <button id="open-options" type="button">Settings</button>
+        <button id="open-options" type="button">完整设置</button>
       </div>
 
       <div class="card">
         <div class="row">
-          <strong id="server-name">Connecting...</strong>
-          <span id="tool-count" class="meta">0 tools</span>
+          <strong id="server-name">正在连接...</strong>
+          <span id="tool-count" class="meta">0 个工具</span>
         </div>
         <div id="error-box" class="error hidden"></div>
         <div class="actions">
-          <button id="btn-reconnect" class="primary" type="button">Reconnect</button>
-          <button id="btn-refresh" type="button">Refresh Tools</button>
+          <button id="btn-reconnect" class="primary" type="button">重新连接</button>
+          <button id="btn-refresh" type="button">刷新工具</button>
         </div>
       </div>
 
       <div class="card">
         <label>
-          MCP Endpoint (supports ?secret-key=...)
-          <input id="endpoint" type="url" placeholder="http://127.0.0.1:8787/mcp or https://.../mcp?secret-key=..." />
+          MCP 接口地址（支持 ?secret-key=...）
+          <input id="endpoint" type="url" placeholder="http://127.0.0.1:8787/mcp 或 https://.../mcp?secret-key=..." />
         </label>
         <label>
-          Secret Key
-          <input id="secret-key" type="password" placeholder="Auto-filled from URL or optional locally" />
+          访问密钥
+          <input id="secret-key" type="password" placeholder="粘贴完整地址自动填入，本机可留空" />
         </label>
         <label>
-          Auto-Execute Policy
+          自动执行策略
           <select id="auto-policy">
-            <option value="readonly">Read-only tools (Recommended)</option>
-            <option value="off">Off (Manual approval)</option>
-            <option value="all">All enabled tools</option>
+            <option value="readonly">仅自动执行只读工具（推荐）</option>
+            <option value="off">关闭（全部需人工确认）</option>
+            <option value="all">全部已启用工具自动执行</option>
           </select>
         </label>
         <div class="actions">
-          <button id="btn-save" class="primary" type="button">Save &amp; Connect</button>
-          <button id="btn-paste-pair" type="button">Paste URL / JSON</button>
+          <button id="btn-save" class="primary" type="button">保存并连接</button>
+          <button id="btn-paste-pair" type="button">粘贴地址 / JSON</button>
         </div>
         <div id="save-status" class="meta"></div>
       </div>

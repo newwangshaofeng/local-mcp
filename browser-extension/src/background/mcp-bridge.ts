@@ -28,18 +28,18 @@ export interface ToolCallOutcome {
 }
 
 function classifyError(error: unknown): BridgeErrorInfo {
-  const message = error instanceof Error ? error.message : String(error || "Unknown error");
+  const message = error instanceof Error ? error.message : String(error || "未知错误");
   const lower = message.toLowerCase();
   if (lower.includes("401") || lower.includes("unauthorized") || lower.includes("authorization required")) {
     return {
       code: "AUTH_REQUIRED",
-      message: "Authorization required. Fill in your LocalMCP Secret Key (or paste full ?secret-key= URL).",
+      message: "需要访问密钥，请填写 LocalMCP 密钥（或直接粘贴含 ?secret-key= 的完整连接地址）。",
     };
   }
   if (lower.includes("403") || lower.includes("invalid origin") || lower.includes("forbidden")) {
     return {
       code: "ORIGIN_REJECTED",
-      message: "LocalMCP rejected this request origin (403). Ensure LocalMCP is updated and host permissions are granted.",
+      message: "LocalMCP 拒绝了当前来源请求（403），请确认 LocalMCP 服务端已更新并授予站点权限。",
     };
   }
   if (lower.includes("abort") || lower.includes("timeout") || lower.includes("timed out")) {
@@ -56,7 +56,7 @@ function classifyError(error: unknown): BridgeErrorInfo {
   ) {
     return {
       code: "UNREACHABLE",
-      message: "Cannot reach LocalMCP server. Verify LocalMCP is running and the endpoint URL is correct.",
+      message: "无法连接到 LocalMCP 服务，请确认 LocalMCP 正在运行且接口地址正确。",
     };
   }
   return { code: "UNKNOWN", message };
@@ -233,7 +233,7 @@ export class McpBridge {
     } catch {
       this.lastError = {
         code: "UNREACHABLE",
-        message: `Invalid endpoint URL: ${this.config.endpoint}`,
+        message: `接口地址格式无效：${this.config.endpoint}`,
       };
       const snap = this.getSnapshot();
       this.onStateChange(snap);
@@ -247,7 +247,7 @@ export class McpBridge {
         if (health.quickTunnelProtected && !secretKey && !isLoopbackEndpoint(endpointUrl.toString())) {
           this.lastError = {
             code: "AUTH_REQUIRED",
-            message: "This LocalMCP tunnel requires a Secret Key. Enter it or paste the full ?secret-key= URL.",
+            message: "当前公网隧道需要访问密钥，请填写密钥或直接粘贴含 ?secret-key= 的完整地址。",
           };
           const snap = this.getSnapshot();
           this.onStateChange(snap);
@@ -346,7 +346,7 @@ export class McpBridge {
   cancelCall(callId: string): boolean {
     const controller = this.inFlight.get(callId);
     if (!controller) return false;
-    controller.abort(new Error("Tool call cancelled by user"));
+    controller.abort(new Error("工具调用已取消"));
     this.inFlight.delete(callId);
     return true;
   }
@@ -369,7 +369,7 @@ export class McpBridge {
       return {
         ok: false,
         isError: true,
-        text: `Tool "${toolName}" is disabled in LocalMCP AI Studio Bridge settings.`,
+        text: `工具 "${toolName}" 已在插件设置中禁用。`,
         durationMs: Date.now() - startedAt,
       };
     }
@@ -380,7 +380,7 @@ export class McpBridge {
         return {
           ok: false,
           isError: true,
-          text: this.lastError?.message || "Not connected to LocalMCP server.",
+          text: this.lastError?.message || "尚未连接到 LocalMCP 服务。",
           durationMs: Date.now() - startedAt,
           errorCode: this.lastError?.code || "UNREACHABLE",
         };
@@ -391,7 +391,7 @@ export class McpBridge {
     this.inFlight.set(callId, controller);
     const timeoutMs = this.config.toolTimeoutMs || 120000;
     const timer = setTimeout(() => {
-      controller.abort(new Error(`Tool call timed out after ${timeoutMs}ms`));
+      controller.abort(new Error(`工具调用超时（超过 ${timeoutMs}ms）`));
     }, timeoutMs);
 
     try {
@@ -401,7 +401,7 @@ export class McpBridge {
         { signal: controller.signal, timeout: timeoutMs }
       )) as Record<string, unknown>;
       const isError = Boolean(res.isError);
-      const text = extractResultText(res) || (isError ? "Tool returned an error without text output." : "OK");
+      const text = extractResultText(res) || (isError ? "工具执行失败且未返回文本详情。" : "完成");
       return {
         ok: !isError,
         isError,
