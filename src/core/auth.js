@@ -201,19 +201,57 @@ export function createAuthService({ config }) {
     }
   }
 
-  function isDirectLoopback(req) {
-    if (
+  function hasForwardedProxyHeaders(req) {
+    return Boolean(
       req.headers["x-forwarded-for"] ||
       req.headers["x-forwarded-host"] ||
       req.headers["x-forwarded-proto"] ||
       req.headers["cf-connecting-ip"] ||
       req.headers["x-real-ip"] ||
       req.headers["forwarded"]
-    ) {
+    );
+  }
+
+  function isPrivateOrLoopbackIp(rawIp) {
+    let ip = String(rawIp || "").trim().toLowerCase();
+    if (!ip) return false;
+    const zoneIdx = ip.indexOf("%");
+    if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+    if (ip.startsWith("::ffff:")) {
+      ip = ip.slice("::ffff:".length);
+    }
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+      const parts = ip.split(".").map(Number);
+      if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+      const [a, b] = parts;
+      if (a === 127) return true;
+      if (a === 10) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      return false;
+    }
+    if (ip === "::1") return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true;
+    return false;
+  }
+
+  function isDirectLoopback(req) {
+    if (hasForwardedProxyHeaders(req)) {
       return false;
     }
     const addr = String(req.socket?.remoteAddress || "");
     return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+  }
+
+  function isDirectPrivateNetwork(req) {
+    if (hasForwardedProxyHeaders(req)) {
+      return false;
+    }
+    const addr = String(req.socket?.remoteAddress || "");
+    return isPrivateOrLoopbackIp(addr);
   }
 
   function getLoopbackHosts() {
@@ -226,6 +264,24 @@ export function createAuthService({ config }) {
     const host = String(req.headers.host || "").trim().toLowerCase();
     if (!host) return false;
     return getLoopbackHosts().includes(host);
+  }
+
+  function isLocalOrLanHostHeader(req) {
+    if (isLoopbackHostHeader(req)) return true;
+    const port = Number(config?.state?.port);
+    if (!Number.isInteger(port) || port <= 0) return false;
+    const rawHost = String(req.headers.host || "").trim().toLowerCase();
+    if (!rawHost) return false;
+    try {
+      const parsed = new URL(`http://${rawHost}`);
+      const effectivePort = parsed.port ? Number(parsed.port) : 80;
+      if (effectivePort !== port) return false;
+      const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+      if (hostname === "localhost" || hostname.endsWith(".local")) return true;
+      return isPrivateOrLoopbackIp(hostname);
+    } catch {
+      return false;
+    }
   }
 
   function isBrowserExtensionOrigin(req) {
@@ -244,6 +300,10 @@ export function createAuthService({ config }) {
       const origin = String(req.headers.origin || "").trim().toLowerCase();
       if (/^https?:\/\//i.test(origin)) {
         const allowed = getLoopbackHosts().map((host) => `http://${host}`);
+        if (config?.state?.connectionMode === "local" && isLocalOrLanHostHeader(req)) {
+          const reqHost = String(req.headers.host || "").trim().toLowerCase();
+          if (reqHost) allowed.push(`http://${reqHost}`);
+        }
         if (!allowed.includes(origin)) {
           return true;
         }
@@ -359,7 +419,14 @@ export function createAuthService({ config }) {
     const oauthClientName = oauthClientId ? String(oauthClients.get(oauthClientId)?.clientName || oauthClientId) : "";
     const userAgent = String(headers["user-agent"] || "").trim();
     const compactUa = userAgent ? userAgent.split(/\s+/)[0].slice(0, 60) : "";
-    const channel = baseAuth?.kind === "oauth" ? "oauth" : isDirectLoopback(req || { headers: {} }) ? "loopback" : "tunnel";
+    const channel =
+      baseAuth?.kind === "oauth"
+        ? "oauth"
+        : isDirectLoopback(req || { headers: {} })
+          ? "loopback"
+          : isDirectPrivateNetwork(req || { headers: {} })
+            ? "lan"
+            : "tunnel";
 
     let headerClient = headerCaller;
     let headerSession = "";
@@ -744,8 +811,11 @@ export function createAuthService({ config }) {
   }
 
   return {
+    isPrivateOrLoopbackIp,
     isDirectLoopback,
+    isDirectPrivateNetwork,
     isLoopbackHostHeader,
+    isLocalOrLanHostHeader,
     isBrowserExtensionOrigin,
     hasCrossSiteWebOrigin,
     isTrustedDirectLoopback,

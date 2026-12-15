@@ -3355,27 +3355,57 @@ export default function App() {
                                 setShowUrlSecret(false);
                               }
                             }}
-                            className="flex min-h-[40px] items-start gap-1.5 rounded-[3px] border border-border bg-muted/60 px-2.5 py-2 outline-none"
+                            className="flex flex-col gap-1.5 rounded-[3px] border border-border bg-muted/60 px-2.5 py-2 outline-none"
                           >
-                            <div className="min-w-0 flex-1 break-all font-mono text-[13px] leading-[1.45] font-medium text-foreground select-text">
-                              {local || showUrlSecret
-                                ? state.connectorUrl || state.publicOrigin
-                                : state.connectorUrlMasked || state.publicOrigin || ""}
+                            <div className="flex min-h-[24px] items-start gap-1.5">
+                              <div className="min-w-0 flex-1 break-all font-mono text-[13px] leading-[1.45] font-medium text-foreground select-text">
+                                {local || showUrlSecret
+                                  ? state.connectorUrl || state.publicOrigin
+                                  : state.connectorUrlMasked || state.publicOrigin || ""}
+                              </div>
+                              {(!local || (Array.isArray(state.lanConnectorUrls) && state.lanConnectorUrls.length > 0)) && (
+                                <button
+                                  type="button"
+                                  className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                                  aria-label={showUrlSecret ? dCopy.connect.hideSecret : dCopy.connect.showSecret}
+                                  title={showUrlSecret ? dCopy.connect.hideSecret : dCopy.connect.showSecret}
+                                  onClick={() => setShowUrlSecret((v) => !v)}
+                                >
+                                  {showUrlSecret ? (
+                                    <Eye size={ICON_SIZE.sm} strokeWidth={ICON_STROKE} className={ICON_CLS.sm} />
+                                  ) : (
+                                    <EyeOff size={ICON_SIZE.sm} strokeWidth={ICON_STROKE} className={ICON_CLS.sm} />
+                                  )}
+                                </button>
+                              )}
                             </div>
-                            {!local && (
-                              <button
-                                type="button"
-                                className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-                                aria-label={showUrlSecret ? dCopy.connect.hideSecret : dCopy.connect.showSecret}
-                                title={showUrlSecret ? dCopy.connect.hideSecret : dCopy.connect.showSecret}
-                                onClick={() => setShowUrlSecret((v) => !v)}
-                              >
-                                {showUrlSecret ? (
-                                  <Eye size={ICON_SIZE.sm} strokeWidth={ICON_STROKE} className={ICON_CLS.sm} />
-                                ) : (
-                                  <EyeOff size={ICON_SIZE.sm} strokeWidth={ICON_STROKE} className={ICON_CLS.sm} />
-                                )}
-                              </button>
+                            {local && Array.isArray(state.lanConnectorUrls) && state.lanConnectorUrls.length > 0 && (
+                              <div className="flex flex-col gap-1 border-t border-border/60 pt-1.5">
+                                {state.lanConnectorUrls.slice(0, 2).map((lanUrl, idx) => {
+                                  const displayLanUrl = showUrlSecret
+                                    ? lanUrl
+                                    : (state.lanConnectorUrlsMasked?.[idx] || lanUrl);
+                                  return (
+                                    <div key={lanUrl} className="flex items-start gap-1.5">
+                                      <div className="min-w-0 flex-1 break-all font-mono text-[13px] leading-[1.4] text-muted-foreground select-text">
+                                        {displayLanUrl}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                                        aria-label={dCopy.connect.lanAddressLabel}
+                                        title={dCopy.connect.lanAddressLabel}
+                                        onClick={async () => {
+                                          await api.invoke("copyText", { text: lanUrl });
+                                          pushToast(dCopy.connect.copiedLanToast);
+                                        }}
+                                      >
+                                        <Copy size={ICON_SIZE.sm} strokeWidth={ICON_STROKE} className={ICON_CLS.sm} />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             )}
                           </div>
                         ) : local ? (

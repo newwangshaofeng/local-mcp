@@ -249,7 +249,7 @@ export function createRuntimeConfig({ cwd = process.cwd(), env = process.env, co
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-    host: env.CONNECTION_MODE === "local" ? "127.0.0.1" : String(env.HOST ?? "127.0.0.1").trim() || "127.0.0.1",
+    host: String(env.HOST ?? "").trim() || (env.CONNECTION_MODE === "local" ? "0.0.0.0" : "127.0.0.1"),
     mcpPath: String(env.MCP_PATH ?? "/mcp").trim() || "/mcp",
     secretKey: resolveOrCreateSecretKey(),
     publicMcpUrl: String(env.PUBLIC_MCP_URL ?? "").trim(),

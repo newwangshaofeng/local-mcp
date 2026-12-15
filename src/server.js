@@ -285,7 +285,7 @@ async function route(req, res) {
   const { mcpPath, port, quickTunnel } = config.state;
   const url = new URL(req.url, "http://localhost");
   if (config.state.connectionMode === "local") {
-    if (!auth.isDirectLoopback(req) || !auth.isLoopbackHostHeader(req) || auth.hasCrossSiteWebOrigin(req)) {
+    if (!auth.isDirectPrivateNetwork(req) || !auth.isLocalOrLanHostHeader(req) || auth.hasCrossSiteWebOrigin(req)) {
       return res.writeHead(403).end();
     }
     if (url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/")) {
