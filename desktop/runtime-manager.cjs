@@ -3393,6 +3393,46 @@ class RuntimeManager extends EventEmitter {
     };
   }
 
+  getLanIpv4Addresses() {
+    const ifaces = os.networkInterfaces();
+    const candidates = [];
+    const seen = new Set();
+    const scoreIp = (ip) => {
+      if (ip.startsWith("192.168.")) return 0;
+      if (ip.startsWith("10.")) return 1;
+      const parts = ip.split(".").map(Number);
+      if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return 2;
+      if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return 3;
+      if (ip.startsWith("169.254.")) return 9;
+      return 5;
+    };
+    for (const entries of Object.values(ifaces)) {
+      for (const info of entries || []) {
+        if (!info || info.internal || info.family !== "IPv4") continue;
+        const addr = String(info.address || "").trim();
+        if (!addr || addr.startsWith("127.") || seen.has(addr)) continue;
+        seen.add(addr);
+        candidates.push(addr);
+      }
+    }
+    const nonApipa = candidates.filter((ip) => !ip.startsWith("169.254."));
+    const list = nonApipa.length > 0 ? nonApipa : candidates;
+    return list.sort((a, b) => scoreIp(a) - scoreIp(b) || a.localeCompare(b));
+  }
+
+  getLanConnectorUrls({ masked = false } = {}) {
+    if (
+      this.phase !== "connected" ||
+      this.settings.connectionMode !== "local" ||
+      !this.sessionPort ||
+      !this.sessionSecret
+    ) {
+      return [];
+    }
+    const key = masked ? "••••••••" : this.sessionSecret;
+    return this.getLanIpv4Addresses().map((ip) => `http://${ip}:${this.sessionPort}/mcp?secret-key=${key}`);
+  }
+
   getConnectorUrl({ masked = false } = {}) {
     if (this.phase !== "connected" || !this.publicOrigin || !this.sessionSecret) {
       return "";
@@ -3463,6 +3503,9 @@ class RuntimeManager extends EventEmitter {
       activeProvider: this.activeProvider || "",
       connectorUrl: this.getConnectorUrl({ masked: false }),
       connectorUrlMasked: this.getConnectorUrl({ masked: true }),
+      lanAddresses: this.settings.connectionMode === "local" ? this.getLanIpv4Addresses() : [],
+      lanConnectorUrls: this.getLanConnectorUrls({ masked: false }),
+      lanConnectorUrlsMasked: this.getLanConnectorUrls({ masked: true }),
       webUiUrl: this.getWebUiUrl({ masked: false }),
       webUiUrlMasked: this.getWebUiUrl({ masked: true }),
       hasConnectorUrl: Boolean(this.phase === "connected" && this.publicOrigin && this.sessionSecret),
@@ -3611,7 +3654,7 @@ class RuntimeManager extends EventEmitter {
     });
   }
 
-  async pickFreePort({ min = STICKY_PORT_MIN, max = STICKY_PORT_MAX, excludePort = null } = {}) {
+  async pickFreePort({ min = STICKY_PORT_MIN, max = STICKY_PORT_MAX, excludePort = null, host = "127.0.0.1" } = {}) {
     const span = max - min + 1;
     const seen = new Set();
     for (let i = 0; i < 48; i += 1) {
@@ -3620,7 +3663,7 @@ class RuntimeManager extends EventEmitter {
         continue;
       }
       seen.add(candidate);
-      const probe = await this.isPortBindable(candidate, "127.0.0.1");
+      const probe = await this.isPortBindable(candidate, host);
       if (probe.ok) {
         return candidate;
       }
@@ -3629,7 +3672,7 @@ class RuntimeManager extends EventEmitter {
       if (seen.has(candidate) || isExcludedStickyPort(candidate) || candidate === excludePort) {
         continue;
       }
-      const probe = await this.isPortBindable(candidate, "127.0.0.1");
+      const probe = await this.isPortBindable(candidate, host);
       if (probe.ok) {
         return candidate;
       }
@@ -3637,7 +3680,7 @@ class RuntimeManager extends EventEmitter {
     return await new Promise((resolve, reject) => {
       const srv = net.createServer();
       srv.once("error", reject);
-      srv.listen(0, "127.0.0.1", () => {
+      srv.listen(0, host, () => {
         const addr = srv.address();
         const port = typeof addr === "object" && addr ? addr.port : 28795;
         srv.close(() => resolve(port));
@@ -3646,13 +3689,14 @@ class RuntimeManager extends EventEmitter {
   }
 
   async resolveStickyLocalPort() {
+    const bindHost = this.settings.connectionMode === "local" ? "0.0.0.0" : "127.0.0.1";
     const previousPort = normalizePreferredLocalPort(this.settings.preferredLocalPort);
     if (previousPort) {
-      const probe = await this.isPortBindable(previousPort, "127.0.0.1");
+      const probe = await this.isPortBindable(previousPort, bindHost);
       if (probe.ok) {
         return previousPort;
       }
-      const nextPort = await this.pickFreePort({ excludePort: previousPort });
+      const nextPort = await this.pickFreePort({ excludePort: previousPort, host: bindHost });
       this.saveSettings({ preferredLocalPort: nextPort });
       if (probe.code === "EADDRINUSE" || probe.code === "EACCES") {
         this.writeAppLog(
@@ -3668,7 +3712,7 @@ class RuntimeManager extends EventEmitter {
       return nextPort;
     }
 
-    const initialPort = await this.pickFreePort();
+    const initialPort = await this.pickFreePort({ host: bindHost });
     this.saveSettings({ preferredLocalPort: initialPort });
     return initialPort;
   }
@@ -3689,9 +3733,10 @@ class RuntimeManager extends EventEmitter {
       options.publicMcpUrl ??
         (this.settings.connectionMode !== "local" && this.publicOrigin ? `${this.publicOrigin}/mcp` : "")
     ).trim();
+    const listenHost = this.settings.connectionMode === "local" ? "0.0.0.0" : "127.0.0.1";
     const lines = [
       `PORT=${port}`,
-      "HOST=127.0.0.1",
+      `HOST=${listenHost}`,
       "MCP_PATH=/mcp",
       "CONNECTION_MODE=" + this.settings.connectionMode,
       `PRIMARY_SKILL_DIR=${JSON.stringify(this.settings.primarySkillDir || "")}`,
@@ -4040,7 +4085,7 @@ class RuntimeManager extends EventEmitter {
       DOTENV_CONFIG_PATH: this.sessionEnvPath,
       MCP_GUIDE_FILE: this.guidePath,
       PORT: String(port),
-      HOST: "127.0.0.1",
+      HOST: this.settings.connectionMode === "local" ? "0.0.0.0" : "127.0.0.1",
       MCP_PATH: "/mcp",
       CONNECTION_MODE: this.settings.connectionMode,
       FRP_PROXY_TYPE: String(this.settings.frpProxyType || "http").trim().toLowerCase() || "http",

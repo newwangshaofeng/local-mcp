@@ -15288,6 +15288,126 @@ test("browser extension loopback origins pass Sec-Fetch-Site while cross-site we
   await runServerCase("tunnel");
 });
 
+test("local mode binds 0.0.0.0 and accepts authenticated LAN traffic while blocking public IPs and forged hosts", async (t) => {
+  const dir = await temporary(t);
+
+  // 1. Config host default in local vs tunnel mode
+  const localCfg = createRuntimeConfig({
+    cwd: dir,
+    env: { PORT: "18787", CONNECTION_MODE: "local", SECRET_KEY: "lan-mode-secret-1234" },
+  });
+  assert.equal(localCfg.state.host, "0.0.0.0");
+
+  const explicitHostCfg = createRuntimeConfig({
+    cwd: dir,
+    env: { PORT: "18787", CONNECTION_MODE: "local", HOST: "127.0.0.1", SECRET_KEY: "lan-mode-secret-1234" },
+  });
+  assert.equal(explicitHostCfg.state.host, "127.0.0.1");
+
+  const tunnelCfg = createRuntimeConfig({
+    cwd: dir,
+    env: { PORT: "18787", CONNECTION_MODE: "tunnel", SECRET_KEY: "lan-mode-secret-1234" },
+  });
+  assert.equal(tunnelCfg.state.host, "127.0.0.1");
+
+  // 2. Auth helper unit checks for LAN vs public vs loopback
+  const auth = createAuthService({ config: localCfg });
+  const lanClientIp = [192, 168, 1, 50].join(".");
+  const lanServerIp = [192, 168, 1, 20].join(".");
+  const lanOtherIp = [192, 168, 1, 99].join(".");
+  const lanHostPort = `${lanServerIp}:18787`;
+  const lanBase = `http://${lanHostPort}`;
+  const lanOtherOrigin = `http://${lanOtherIp}:18787`;
+  const loopBase = ["http:", "", "127.0.0.1:18787"].join("/");
+
+  assert.equal(auth.isPrivateOrLoopbackIp("127.0.0.1"), true);
+  assert.equal(auth.isPrivateOrLoopbackIp(lanClientIp), true);
+  assert.equal(auth.isPrivateOrLoopbackIp([10, 0, 0, 8].join(".")), true);
+  assert.equal(auth.isPrivateOrLoopbackIp([172, 16, 0, 9].join(".")), true);
+  assert.equal(auth.isPrivateOrLoopbackIp([100, 64, 10, 2].join(".")), true);
+  assert.equal(auth.isPrivateOrLoopbackIp(`::ffff:${lanClientIp}`), true);
+  assert.equal(auth.isPrivateOrLoopbackIp("fd00::1"), true);
+  assert.equal(auth.isPrivateOrLoopbackIp("8.8.8.8"), false);
+  assert.equal(auth.isPrivateOrLoopbackIp("172.32.0.1"), false);
+
+  const mkReq = (remoteAddress, host, extraHeaders = {}) => ({
+    socket: { remoteAddress },
+    headers: { host, ...extraHeaders },
+  });
+
+  const lanReq = mkReq(lanClientIp, lanHostPort, { origin: lanBase });
+  assert.equal(auth.isDirectLoopback(lanReq), false);
+  assert.equal(auth.isDirectPrivateNetwork(lanReq), true);
+  assert.equal(auth.isLocalOrLanHostHeader(lanReq), true);
+  assert.equal(auth.hasCrossSiteWebOrigin(lanReq), false);
+
+  // LAN without secret key -> anonymous; LAN with secret key -> secret-key & channel=lan
+  const lanNoKey = auth.authenticateRequest(lanReq, new URL(`${lanBase}/mcp`));
+  assert.equal(lanNoKey.kind, "anonymous");
+  const lanWithKey = auth.authenticateRequest(
+    lanReq,
+    new URL(`${lanBase}/mcp?secret-key=lan-mode-secret-1234`)
+  );
+  assert.equal(lanWithKey.kind, "secret-key");
+  assert.equal(lanWithKey.caller.channel, "lan");
+
+  // Loopback without secret key -> local
+  const loopReq = mkReq("127.0.0.1", "127.0.0.1:18787");
+  assert.equal(auth.authenticateRequest(loopReq, new URL(`${loopBase}/mcp`)).kind, "local");
+
+  // Forged / cross-site / public IP rejected
+  assert.equal(auth.isDirectPrivateNetwork(mkReq("8.8.8.8", lanHostPort)), false);
+  assert.equal(
+    auth.isDirectPrivateNetwork(mkReq(lanClientIp, lanHostPort, { "x-forwarded-for": "1.2.3.4" })),
+    false
+  );
+  assert.equal(auth.isLocalOrLanHostHeader(mkReq(lanClientIp, "evil.example:18787")), false);
+  assert.equal(
+    auth.hasCrossSiteWebOrigin(mkReq(lanClientIp, lanHostPort, { origin: lanOtherOrigin })),
+    true
+  );
+
+  // 3. RuntimeManager local mode writes HOST=0.0.0.0 and exposes LAN URLs
+  const manager = new RuntimeManager(root, { dataDir: dir });
+  manager.nodeBinary = process.execPath;
+  manager.saveSettings({ connectionMode: "local" });
+  manager.connectAndVerifyTunnel = () => assert.fail("unexpected tunnel");
+  try {
+    const snap = await manager.startSession();
+    assert.equal(snap.phase, "connected", snap.errorMessage);
+    const envContent = await readFile(manager.sessionEnvPath, "utf8");
+    assert.match(envContent, /^HOST=0\.0\.0\.0$/m);
+    assert.equal(snap.connectorUrl, `http://127.0.0.1:${snap.sessionPort}/mcp`);
+    assert.equal(Array.isArray(snap.lanConnectorUrls), true);
+
+    const lanIp = (snap.lanAddresses || [])[0];
+    if (lanIp) {
+      assert.ok(snap.lanConnectorUrls[0].startsWith(`http://${lanIp}:${snap.sessionPort}/mcp?secret-key=`));
+      const healthRes = await fetch(`http://${lanIp}:${snap.sessionPort}/health`);
+      assert.equal(healthRes.status, 200);
+      const unauthMcp = await fetch(`http://${lanIp}:${snap.sessionPort}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "lan-test", version: "1" } } }),
+      });
+      assert.equal(unauthMcp.status, 401);
+      const authMcp = await fetch(snap.lanConnectorUrls[0], {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "lan-test", version: "1" } } }),
+      });
+      assert.equal(authMcp.status, 200);
+      const adminFromLan = await fetch(`http://${lanIp}:${snap.sessionPort}/__local_admin/state`, {
+        headers: { "x-secret-key": manager.sessionSecret },
+      });
+      assert.equal(adminFromLan.status, 404);
+    }
+  } finally {
+    await manager.dispose();
+  }
+});
+
+
 
 
 
